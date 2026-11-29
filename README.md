@@ -8,7 +8,8 @@
 
 ## Установка и эксплуатация
 
-- Установка: [docs/install.md](docs/install.md).
+- Установка на свой компьютер (Windows через WSL, macOS, Linux): [docs/install.md](docs/install.md), раздел «1. Локально».
+- Установка на сервер: [docs/install.md](docs/install.md), раздел «2. Сервер одной командой».
 - Эксплуатация, резервные копии, обновление: [docs/deploy.md](docs/deploy.md).
 
 Запись цен по умолчанию выключена: бот только наблюдает, пока вы сами не включите запись.
@@ -26,4 +27,5 @@ make setup   # зависимости backend и frontend
 make up      # Postgres и Redis в docker compose
 make lint    # ruff, mypy, eslint, tsc
 make test    # pytest и vitest
+bash install.sh local --build   # установка со сборкой образов на месте, вместо скачивания
 ```

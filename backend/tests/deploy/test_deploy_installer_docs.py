@@ -200,8 +200,113 @@ def test_installer_skills_are_four_with_headers() -> None:
     install = (skills_dir / "kaspisa-install" / "SKILL.md").read_text(encoding="utf-8")
     assert "id -u" in install
     assert A13_CHECK in install
+    assert "изменены файлы" in install and "не скачались" in install
     backup = (skills_dir / "kaspisa-backup" / "SKILL.md").read_text(encoding="utf-8")
     assert A13_CHECK in backup
+
+
+# --- Этап 25: простая установка ---
+
+INSTALL_MD = REPO / "docs" / "install.md"
+DEPLOY_MD = REPO / "docs" / "deploy.md"
+INSTALL_SKILL = INSTALLER / ".claude" / "skills" / "kaspisa-install" / "SKILL.md"
+
+
+def _section(text: str, start: str, end: str) -> str:
+    """Текст от заголовка `start` до заголовка `end` (оба обязаны быть в тексте)."""
+    assert start in text and end in text, (start, end)
+    return text.split(start, 1)[1].split(end, 1)[0]
+
+
+def test_install_md_local_section_covers_systems() -> None:
+    """Т21: выбор пути и режимы стоят до раздела «1. Локально»; в нём шаги для трёх систем."""
+    text = INSTALL_MD.read_text(encoding="utf-8")
+    before = text.split("## 1. Локально", 1)[0]
+    assert "Выберите путь" in before
+    for mode in ("local", "tunnel", "public"):
+        assert mode in before, mode
+    local = _section(text, "## 1. Локально", "## 2. Сервер")
+    for needle in (
+        "wsl --install",
+        "интеграц",
+        "Docker Desktop",
+        "macOS",
+        "Linux",
+        "bash install.sh local",
+        "http://localhost:3000",
+        "make show-key",
+        "docker info",
+        "cd ~",
+    ):
+        assert needle in local, needle
+    assert "Защита сервера" in DEPLOY_MD.read_text(encoding="utf-8")
+    assert "Защита сервера" not in text
+    assert "https://docs.docker.com/engine/install/" in local
+    assert "apt-get update &&" in local and "apt-get install -y git" in local
+    assert "install -y git make" not in local.replace("apt-get update && sudo apt-get install", "")
+    assert "docs/deploy.md`, раздел 4" in local
+    agents = (INSTALLER / "AGENTS.md").read_text(encoding="utf-8")
+    assert "единственное допустимое значение — `ghcr.io/onezonedata`" in agents
+
+
+def test_installer_texts_build_only_on_request() -> None:
+    """Т22: агент знает про GHCR и `--build` только по просьбе; команд, стирающих правки, нет."""
+    agents = (INSTALLER / "AGENTS.md").read_text(encoding="utf-8")
+    skill = INSTALL_SKILL.read_text(encoding="utf-8")
+    for name, text in (("AGENTS.md", agents), ("kaspisa-install", skill)):
+        assert "--build" in text and "GHCR" in text, name
+    assert "сборка идёт несколько минут" not in skill
+    texts = [INSTALL_MD.read_text(encoding="utf-8")]
+    texts += [
+        (INSTALLER / ".claude" / "skills" / n / "SKILL.md").read_text(encoding="utf-8")
+        for n in SKILLS
+    ]
+    for text in texts:
+        assert "git checkout -- ." not in text
+
+
+def test_documented_install_errors_match_install_script() -> None:
+    """Ключевые слова ошибок в таблице `install.md` и в скилле — те, что печатает `install.sh`."""
+    script = (REPO / "install.sh").read_text(encoding="utf-8")
+    table = _section(
+        INSTALL_MD.read_text(encoding="utf-8"), "### Если что-то пошло не так", "### Остановить"
+    )
+    keys = set(re.findall(r"^\| «([^»]+)»", table, flags=re.MULTILINE))
+    assert {
+        "не найден git",
+        "не git-клон",
+        "нет ни одного выпуска",
+        "не удалось переключить",
+        "изменены файлы",
+        "не скачались",
+        "не совпадают",
+        "права",
+        "нет доступа к демону docker",
+        "не найден docker compose",
+    } <= keys
+    skill = INSTALL_SKILL.read_text(encoding="utf-8")
+    skill_keys = set(re.findall(r"^\s+- «([^»]+)»(?:, «([^»]+)»)? →", skill, flags=re.MULTILINE))
+    flat = {k for pair in skill_keys for k in pair if k}
+    assert {"изменены файлы", "не скачались", "права", "не совпадают"} <= flat
+    assert {"нет доступа к демону docker", "не найден docker compose"} <= flat
+    # Для установки, которая уже есть, «скачайте заново» теряет `.env` с ключом: совет иной.
+    row = next(line for line in table.splitlines() if line.startswith("| «не git-клон»"))
+    assert "не удаляйте" in row and "docs/deploy.md" in row
+    assert "не удаля" in skill and "«не git-клон»" in skill
+    compose_row = next(
+        line for line in table.splitlines() if line.startswith("| «не найден docker compose»")
+    )
+    assert "Linux" in compose_row and "docs.docker.com/engine/install" in compose_row
+    # Предупреждение о чужом префиксе: агент останавливается (А2).
+    update_skill = (INSTALLER / ".claude/skills/kaspisa-update/SKILL.md").read_text("utf-8")
+    for text in (skill, update_skill):
+        assert "образы берутся не из официального реестра" in text
+        assert "остановись" in text
+    # Таблица и скилл ссылаются только на тексты, которые скрипт печатает сам.
+    for key in keys | flat:
+        assert key in script, f"install.sh не печатает «{key}»"
+    for extra in ("ghcr.io", "Docker Hub", "cd ~", "bash update.sh", "git status"):
+        assert extra in script and extra in table + skill + DEPLOY_MD.read_text("utf-8"), extra
 
 
 # --- Т8: ссылки в текстах ---

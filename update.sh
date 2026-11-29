@@ -1,7 +1,8 @@
 #!/bin/bash
 # Обновление kaspisa (ADR 0023, раздел 7 проекта): bash update.sh REF [--full-tests]
 #   режим реестра  (KASPISA_IMAGE_PREFIX задан): REF — метка выпуска vX.Y.Z; образы с этой меткой
-#                  скачиваются (`pull --policy missing`), файлы репозитория переключаются на метку;
+#                  kaspisa-backend и kaspisa-web скачиваются явным `docker pull` (остальные —
+#                  `compose pull --policy missing`), файлы репозитория переключаются на метку;
 #   режим сборки   (KASPISA_IMAGE_PREFIX пуст): REF — метка или ветка; `git merge`, `make lint`,
 #                  `make test-backend` (с --full-tests — `make test`; порты тестовой базы:
 #                  KASPISA_PG_PORT, KASPISA_REDIS_PORT) и сборка.
@@ -206,7 +207,7 @@ on_exit() {
 }
 
 main() {
-    local ref=${1:-} opt=${2:-} test_target=test-backend merge_ref tool root_name dev_project rc state cid out
+    local ref=${1:-} opt=${2:-} test_target=test-backend registry_prefix warning merge_ref tool root_name dev_project rc state cid out
     trap 'exit 130' INT
     trap 'exit 143' TERM
     trap on_exit EXIT
@@ -250,6 +251,12 @@ main() {
     if [ "$MODE" = registry ]; then
         NEW_VERSION=$ref
         git checkout -q --detach "refs/tags/$ref" || fail "метки $ref нет в репозитории"
+        # Образы kaspisa — явным `docker pull`: код выхода `compose pull` для сервисов с `build:`
+        # ненадёжен, а сбой после остановки сервисов означал бы откат с простоем.
+        registry_prefix=$(kaspisa_env_get .env KASPISA_IMAGE_PREFIX)
+        [[ $registry_prefix =~ $KASPISA_PREFIX_RE ]] || fail "неверный KASPISA_IMAGE_PREFIX в .env"
+        if warning=$(kaspisa_foreign_prefix_message "$registry_prefix"); then err "update.sh: $warning"; fi
+        kaspisa_pull_release_images "$registry_prefix" "$NEW_VERSION" || fail "образы версии $ref не скачались"
         compose_new pull --policy missing || fail "образы версии $ref не скачались"
     else
         # Инструменты сборки проверяются до слияния, пока ничего не изменено.

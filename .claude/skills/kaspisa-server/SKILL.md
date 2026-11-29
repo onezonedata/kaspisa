@@ -94,7 +94,7 @@ url = "https://api.telegram.org/bot***/sendMessage"
 data = "chat_id=***"
 ```
 
-Скрипт `/usr/local/sbin/kaspisa-ssh-notify` (владелец root, права 755: `install -m 755 -o root -g root /dev/null /usr/local/sbin/kaspisa-ssh-notify`, затем редактор) — текст в `docs/install.md`, путь 2. В `/etc/pam.d/sshd` добавляется строка:
+Скрипт `/usr/local/sbin/kaspisa-ssh-notify` (владелец root, права 755: `install -m 755 -o root -g root /dev/null /usr/local/sbin/kaspisa-ssh-notify`, затем редактор) — текст в `docs/deploy.md`, раздел 10. В `/etc/pam.d/sshd` добавляется строка:
 
 ```
 session optional pam_exec.so /usr/local/sbin/kaspisa-ssh-notify

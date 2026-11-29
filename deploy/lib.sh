@@ -25,6 +25,39 @@ kaspisa_compose() {
         docker compose -f docker-compose.prod.yml "$@"
 }
 
+# Единственный официальный реестр образов и допустимый вид префикса (один источник для
+# install.sh и update.sh). Префикс проверяется перед подстановкой в имя образа.
+KASPISA_REGISTRY_PREFIX=ghcr.io/onezonedata
+# shellcheck disable=SC2034  # используется в install.sh и update.sh
+KASPISA_PREFIX_RE='^[a-z0-9][a-z0-9.:/_-]*$'
+
+# Текст предупреждения, если префикс не официальный: kaspisa_foreign_prefix_message ПРЕФИКС.
+# Печатает сообщение и возвращает 0, если префикс чужой; для официального молчит и возвращает 1.
+kaspisa_foreign_prefix_message() {
+    [ -n "$1" ] && [ "$1" != "$KASPISA_REGISTRY_PREFIX" ] || return 1
+    printf 'предупреждение: KASPISA_IMAGE_PREFIX=%s, образы берутся не из официального реестра %s. Если вы не меняли эту строку сами, остановитесь и верните значение %s.\n' \
+        "$1" "$KASPISA_REGISTRY_PREFIX" "$KASPISA_REGISTRY_PREFIX"
+}
+
+# Скачивание образов kaspisa выпуска: kaspisa_pull_release_images ПРЕФИКС ВЕРСИЯ [missing].
+# Имена те же, что в `image:` сервисов backend и web в docker-compose.prod.yml. С третьим
+# аргументом `missing` образы, уже лежащие локально, пропускаются (повтор без сети). Явный
+# `docker pull` вместо `compose pull`: у этих сервисов есть `build:`, и compose мог бы счесть сбой
+# скачивания предупреждением. Значения проверяет вызывающий скрипт; сбой — код 1 и имя образа.
+kaspisa_pull_release_images() {
+    local prefix=$1 version=$2 only_missing=${3:-} name img
+    for name in backend web; do
+        img=$prefix/kaspisa-$name:$version
+        if [ "$only_missing" = missing ] && [ -n "$(docker image ls -q "$img" 2>/dev/null || true)" ]; then
+            continue
+        fi
+        docker pull "$img" || {
+            echo "не скачался образ $img" >&2
+            return 1
+        }
+    done
+}
+
 # Блокировка на хосте: `mkdir` атомарен и есть и в Linux, и в macOS (flock в macOS нет).
 # kaspisa_lock_acquire КОРЕНЬ ИМЯ_СКРИПТА. Занята — сообщение в stderr и код 1.
 KASPISA_LOCK_HELD=""

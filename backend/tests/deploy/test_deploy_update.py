@@ -23,6 +23,7 @@ from test_deploy_install import (
     mode_of,
     run_script,
     secret_values,
+    write_docker_stub,
 )
 
 pytestmark = pytest.mark.skipif(GIT is None, reason="нужен git")
@@ -32,15 +33,60 @@ MUTATING = ("stop", "up", "run", "pull", "build", "restart", "exec")
 
 
 def installed(tmp_path: Path) -> Path:
-    """Проект с `.env` от настоящего `install.sh` (docker — заглушка)."""
+    """Проект с `.env` от настоящего `install.sh --build` (режим сборки, docker — заглушка)."""
     root = make_project(tmp_path)
-    done = run_script(root, ["install.sh", "tunnel"])
+    done = run_script(root, ["install.sh", "tunnel", "--build"])
     assert done.returncode == 0, done.stderr
     (tmp_path / "docker-argv.txt").unlink()
     # Режим сборки требует uv, node и npm в PATH: заглушки не зависят от машины.
     for tool in TOOLS:
         write_stub(tmp_path / "bin", tool, "exit 0\n")
     return root
+
+
+def test_update_after_registry_install_uses_registry_mode(tmp_path: Path) -> None:
+    """Т20: после установки без флага `update.sh` работает в режиме реестра."""
+    root = make_project(tmp_path)
+    assert run_script(root, ["install.sh", "tunnel"]).returncode == 0
+    (tmp_path / "docker-argv.txt").unlink()
+    refused = run_script(root, ["update.sh", "main"])
+    assert refused.returncode == 1
+    assert "vX.Y.Z" in refused.stdout + refused.stderr
+    assert_nothing_changed(tmp_path, root)
+
+    old_head = with_origin_release(root)
+    branch = git_run(root, "symbolic-ref", "--short", "HEAD")
+    env_before = (root / ".env").read_bytes()
+    write_docker_stub(tmp_path / "bin", '"pull ghcr.io/onezonedata/kaspisa-web:v0.2.0"')
+    done = run_script(root, ["update.sh", "v0.2.0"])
+    assert done.returncode == 1, done.stderr
+    log = next((root / "backups").glob("update-*.log")).read_text(encoding="utf-8")
+    assert "образы версии v0.2.0 не скачались" in log + done.stderr
+    lines = docker_calls(tmp_path)
+    assert "pull ghcr.io/onezonedata/kaspisa-backend:v0.2.0" in lines
+    words = [line.split() for line in lines]
+    assert not any("stop" in w[:6] or "up" in w[:6] for w in words)
+    assert git_run(root, "rev-parse", "HEAD") == old_head
+    assert git_run(root, "symbolic-ref", "--short", "HEAD") == branch
+    assert (root / ".env").read_bytes() == env_before
+
+
+def test_update_registry_rejects_bad_image_prefix(tmp_path: Path) -> None:
+    """Т20: префикс образов в `.env` неверного формата — отказ до скачивания и остановки."""
+    root = make_project(tmp_path)
+    assert run_script(root, ["install.sh", "tunnel"]).returncode == 0
+    (tmp_path / "docker-argv.txt").unlink()
+    old_head = with_origin_release(root)
+    name = "KASPISA_IMAGE_PREFIX="
+    lines = (root / ".env").read_text(encoding="utf-8").splitlines()
+    fixed = [name + "-oops" if x.startswith(name) else x for x in lines]
+    (root / ".env").write_text("\n".join(fixed) + "\n", encoding="utf-8")
+    done = run_script(root, ["update.sh", "v0.2.0"])
+    assert done.returncode == 1
+    log = next((root / "backups").glob("update-*.log")).read_text(encoding="utf-8")
+    assert "KASPISA_IMAGE_PREFIX" in log + done.stderr
+    assert_nothing_changed(tmp_path, root)
+    assert git_run(root, "rev-parse", "HEAD") == old_head
 
 
 def docker_calls(tmp_path: Path) -> list[str]:
@@ -332,6 +378,18 @@ def test_update_rollback_when_images_not_pulled(tmp_path: Path) -> None:
     assert not any("stop" in w[:6] or "up" in w[:6] for w in words)
     assert not (root / "backups" / ".lock.d").exists(), "блокировка не снята"
     assert not list(root.glob(".env.tmp*"))
+
+
+def test_update_warns_on_foreign_registry_prefix(tmp_path: Path) -> None:
+    """Чужой префикс образов в `.env`: предупреждение с единственным допустимым значением."""
+    root = installed(tmp_path)
+    set_registry(root)
+    with_origin_release(root)
+    docker_failing_on(tmp_path, "pull")
+    done = run_script(root, ["update.sh", "v0.2.0"])
+    log = next((root / "backups").glob("update-*.log")).read_text(encoding="utf-8")
+    assert "предупреждение" in log + done.stderr
+    assert "ghcr.io/onezonedata" in log + done.stderr
 
 
 def test_update_rollback_after_stop_restarts_old_version(tmp_path: Path) -> None:
