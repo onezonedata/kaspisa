@@ -239,6 +239,23 @@ def test_install_is_idempotent(tmp_path: Path) -> None:
     assert hashlib.sha256((root / ".env").read_bytes()).hexdigest() == before
 
 
+def test_install_rerun_says_started_not_installed(tmp_path: Path) -> None:
+    """Повторный запуск — «kaspisa запущена», без регистрации и напоминания о ключе."""
+    root = make_project(tmp_path)
+    first = run_script(root, ["install.sh", "local"])
+    assert first.returncode == 0, first.stderr
+    assert "kaspisa установлена." in first.stdout
+    assert "зарегистрируйтесь" in first.stdout
+    assert "make show-key" in first.stdout
+    again = run_script(root, ["install.sh", "local"])
+    assert again.returncode == 0, again.stderr
+    assert "kaspisa запущена." in again.stdout
+    assert "http://localhost:3000" in again.stdout
+    assert "установлена" not in again.stdout
+    assert "зарегистрируйтесь" not in again.stdout
+    assert "make show-key" not in again.stdout
+
+
 def test_install_generates_unique_secrets(tmp_path: Path) -> None:
     """Т32: две установки не делят ни ключ, ни пароли."""
     first = make_project(tmp_path, "a")

@@ -145,6 +145,7 @@ reject_line_breaks() {
 }
 
 pulled=""
+fresh=""
 if [ -f .env ]; then
     mode=$(kaspisa_env_get .env COMPOSE_PROFILES)
     if [ -n "$requested" ] && [ "$requested" != "$mode" ]; then
@@ -249,6 +250,7 @@ else
     TMP_ENV=""
     unset key pg_password owner_password app_password
     echo "Создан .env (права 600), режим $mode."
+    fresh=1
 fi
 
 if [ -z "$prefix" ]; then
@@ -270,6 +272,19 @@ kaspisa_compose up -d --no-build --wait --wait-timeout 300
 port=$(kaspisa_env_get .env KASPISA_WEB_PORT)
 port=${port:-3000}
 echo
+# Повторный запуск (.env уже был) — это «Запустить»: без регистрации и напоминания о ключе.
+if [ -z "$fresh" ]; then
+    echo "kaspisa запущена."
+    case "$mode" in
+    local) echo "Откройте http://localhost:$port" ;;
+    tunnel)
+        echo "Интерфейс слушает только 127.0.0.1:$port на этом сервере:"
+        echo "  ssh -L $port:127.0.0.1:$port <сервер>   затем http://localhost:$port"
+        ;;
+    public) echo "Интерфейс: https://$(kaspisa_env_get .env KASPISA_DOMAIN)" ;;
+    esac
+    exit 0
+fi
 echo "kaspisa установлена."
 case "$mode" in
 local)
