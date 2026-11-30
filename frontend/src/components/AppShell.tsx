@@ -3,7 +3,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { ApiError, listShops, logout, logoutAll, me } from "@/api/client";
+import { ApiError, getVersion, listShops, logout, logoutAll, me } from "@/api/client";
 import type { Shop } from "@/api/types";
 import { t } from "@/i18n";
 import { useLoad } from "@/lib/use-load";
@@ -19,6 +19,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const { data: user, error, reload } = useLoad(me);
+  // Версия нужна плашке обновления; ошибка запроса плашку не показывает.
+  const { data: version } = useLoad(getVersion);
   const [leaving, setLeaving] = useState(false);
   const [leaveError, setLeaveError] = useState<ApiError | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -180,7 +182,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         />
       </aside>
       <div className="shell-content" inert={drawerOpen}>
-        <UpdateBanner />
+        <UpdateBanner data={version} />
         <ShellUserProvider isAdmin={user.is_admin}>
           <ShellShopProvider value={shellShop}>{children}</ShellShopProvider>
         </ShellUserProvider>

@@ -12,8 +12,7 @@ export interface paths {
          * Confirm Password
          * @description Повторный ввод пароля перед опасной правкой границ (ADR 0024).
          *
-         *     Счётчик растёт до проверки и считается по пользователю: украденную cookie нельзя размножить
-         *     на сессии. Верный пароль открывает окно на 10 минут для токена этой сессии.
+         *     Верный пароль открывает окно на 10 минут для токена этой сессии.
          */
         post: operations["confirm_password"];
         delete?: never;
@@ -1026,6 +1025,11 @@ export interface components {
         VersionOut: {
             /** Current */
             current: string;
+            /**
+             * Install Method
+             * @enum {string}
+             */
+            install_method: "script" | "compose";
             /** Latest */
             latest: string | null;
             /** Release Url */

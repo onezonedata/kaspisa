@@ -24,6 +24,7 @@ keep_for() {
     daily) echo 7 ;;
     manual) echo 3 ;;
     update) echo 3 ;; # копии update.sh: свой класс, чтобы не вытеснять ручные копии владельца
+    restore) echo 3 ;; # страховочные копии перед восстановлением (compose.yml, этап 26)
     *)
         echo "backup.sh: неизвестный класс копии: $1" >&2
         exit 2

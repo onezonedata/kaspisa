@@ -2,7 +2,13 @@
 import { t } from "@/i18n";
 import type { IconName } from "./icons";
 
-export type NavId = "products" | "journal" | "events" | "notifications" | "settings" | "users";
+export type NavId =
+  | "products"
+  | "journal"
+  | "events"
+  | "notifications"
+  | "settings"
+  | "users";
 
 export interface NavItem {
   id: NavId;

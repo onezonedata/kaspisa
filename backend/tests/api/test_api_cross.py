@@ -1,6 +1,7 @@
 """Т66-Т68: секреты ни в одном ответе и журнале, границы пакета, полный набор OpenAPI."""
 
 import ast
+import dataclasses
 import logging
 import uuid
 from pathlib import Path
@@ -31,6 +32,7 @@ from api_testing import (
     redis_prefix,
     seed_change,
     seed_product,
+    signed_in,
     sql_exec,
     tenant_of,
 )
@@ -288,6 +290,19 @@ def test_package_boundaries() -> None:
                 if name not in {"server_dry_run", "read_dry_run"}:
                     assert "dry_run" not in name.lower(), path
     assert set(system_calls) <= {"auth.py", "reset_token.py", "add_user.py", "notifications.py"}
+
+
+async def test_no_encryption_key_route(deps: ApiDeps, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Т55: показа ключа нет; `reveal` даёт обычный 404 без ключа и без `key_unavailable`."""
+    key = "7:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="  # выдуманный, не секрет
+    monkeypatch.setenv("KASPISA_ENCRYPTION_KEY", key)
+    custom = dataclasses.replace(deps, install_method="compose")
+    client = await signed_in(custom)
+    response = await client.post("/api/encryption-key/reveal", json={"password": SERVICE_PASSWORD})
+    assert response.status_code == 404
+    assert "key_unavailable" not in response.text
+    assert key not in response.text
+    assert "/api/encryption-key/reveal" not in create_app(custom).openapi()["paths"]
 
 
 async def test_openapi_full_set(deps: ApiDeps) -> None:

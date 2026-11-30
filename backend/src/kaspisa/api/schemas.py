@@ -350,3 +350,5 @@ class VersionOut(BaseModel):
     latest: str | None
     update_available: bool
     release_url: str | None
+    # Способ установки: по нему интерфейс выбирает подсказку об обновлении (ADR 0041).
+    install_method: Literal["script", "compose"]

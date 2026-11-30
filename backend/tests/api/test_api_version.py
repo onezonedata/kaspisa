@@ -48,6 +48,7 @@ async def test_empty_repo_makes_no_request(deps: ApiDeps) -> None:
         "latest": None,
         "update_available": False,
         "release_url": None,
+        "install_method": "script",
     }
 
 
@@ -67,6 +68,7 @@ async def test_endpoint_reports_newer_release(deps: ApiDeps) -> None:
         "latest": "0.2.0",
         "update_available": True,
         "release_url": "https://github.com/owner/kaspisa/releases/tag/v0.2.0",
+        "install_method": "script",
     }
 
 

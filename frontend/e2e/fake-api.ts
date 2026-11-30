@@ -134,6 +134,7 @@ export class FakeApi {
         latest: null,
         current: "0.1.0",
         release_url: null,
+        install_method: "script",
       } satisfies VersionOut);
     }
     if (method === "POST" && path === "/auth/logout") {

@@ -40,6 +40,26 @@ describe("RegisterForm (Т14)", () => {
     expect(sentBody(fetchMock)).toEqual({ email: "new@b.kz", password: "1234567890" });
   });
 
+  it.each([
+    ["compose, администратор", { install_method: "compose" }, true, "/shops"],
+    ["script, администратор", { install_method: "script" }, true, "/shops"],
+    ["compose, не администратор", { install_method: "compose" }, false, "/shops"],
+    ["ошибка getVersion", null, true, "/shops"],
+  ])("Т56: %s — переход в кабинет, версия не запрашивается", async (_name, version, isAdmin, target) => {
+    fetchMock.mockImplementation((url: string) =>
+      url === "/api/version"
+        ? version === null
+          ? Promise.resolve(jsonResponse(500, { code: "internal_error" }))
+          : Promise.resolve(jsonResponse(200, { ...version, update_available: false }))
+        : Promise.resolve(jsonResponse(201, { id: "u1", email: "new@b.kz", is_admin: isAdmin })),
+    );
+    render(<RegisterForm />);
+    submit("1234567890");
+    await vi.waitFor(() => expect(router.replace).toHaveBeenCalledWith(target));
+    expect(router.replace).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.some((c) => c[0] === "/api/version")).toBe(false);
+  });
+
   it("поле пароля — new-password", () => {
     render(<RegisterForm />);
     const field = screen.getByLabelText(t.ui.password);

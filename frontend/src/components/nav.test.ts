@@ -16,6 +16,19 @@ describe("navItemsFor (Т28)", () => {
   });
 });
 
+describe("navItemsFor: ключа шифрования в меню нет (Т57, ADR 0042)", () => {
+  it("пункта `key` нет ни при какой роли и способе установки", () => {
+    for (const admin of [true, false]) {
+      expect(navItemsFor(admin).map((i) => i.id as string)).not.toContain("key");
+    }
+    expect(NAV_ITEMS.map((i) => i.href(null))).not.toContain("/key");
+  });
+
+  it("/key не подсвечивает ни один пункт", () => {
+    expect(activeNavId("/key", null, navItemsFor(true))).toBeNull();
+  });
+});
+
 describe("NAV_ITEMS (Т7)", () => {
   it("пункты и подписи из словаря, в заданном порядке", () => {
     expect(NAV_ITEMS.map((i) => i.id)).toEqual([

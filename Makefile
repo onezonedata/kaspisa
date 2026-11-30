@@ -7,7 +7,7 @@ setup:
 lint:
 	cd backend && uv run ruff check . && uv run ruff format --check . && uv run mypy
 	cd frontend && npm run lint && npm run typecheck
-	cd backend && uv run shellcheck -x -P SCRIPTDIR ../install.sh ../update.sh ../deploy/*.sh ../deploy/check/*.sh docker/start-api.sh
+	cd backend && uv run shellcheck -x -P SCRIPTDIR ../install.sh ../update.sh ../deploy/*.sh ../deploy/check/*.sh ../deploy/compose/*.sh docker/*.sh
 	cd backend && uv run actionlint ../.github/workflows/*.yml
 
 test: test-backend

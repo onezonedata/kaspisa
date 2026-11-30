@@ -66,8 +66,13 @@ class ReleaseCheck:
             new = _NUMBERS.match(latest)
             available = bool(now and new and _triple(new) > _triple(now))
         url = f"https://github.com/{self._repo}/releases/tag/v{latest}" if latest else None
+        # Способ установки подставляет `get_version` из `ApiDeps`; проверка версии его не знает.
         return VersionOut(
-            current=self._current, latest=latest, update_available=available, release_url=url
+            current=self._current,
+            latest=latest,
+            update_available=available,
+            release_url=url,
+            install_method="script",
         )
 
     async def _fetch(self) -> str | None:
@@ -101,4 +106,5 @@ class ReleaseCheck:
 @router.get("/version")
 async def get_version(principal: CurrentPrincipal, deps: Deps) -> VersionOut:
     """Текущая версия и признак новой; нужна сессия."""
-    return await deps.release_check.get()
+    result = await deps.release_check.get()
+    return result.model_copy(update={"install_method": deps.install_method})

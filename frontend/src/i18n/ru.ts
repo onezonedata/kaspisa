@@ -486,5 +486,10 @@ export const ru: Messages = {
     userLinkCopy: "Скопировать",
     userLinkCopied: "Скопировано",
     userLinkDone: "Готово",
+
+    // Обновление через compose.yml (этап 26)
+    updateCommandWindows: "Windows PowerShell:",
+    updateCommandUnix: "macOS и Linux:",
+    updateCommandHint: "Выполните одну из команд в папке, где лежит compose.yml",
   },
 };

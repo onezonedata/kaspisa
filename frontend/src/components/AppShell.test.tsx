@@ -129,6 +129,47 @@ describe("AppShell (Т16)", () => {
     );
   }
 
+  it.each([
+    ["compose", true],
+    ["script", true],
+    ["compose", false],
+  ])("Т58: install_method=%s, администратор=%s — пункта «Ключ шифрования» нет", async (method, admin) => {
+    fetchMock.mockImplementation((url: string) =>
+      url === "/api/auth/me"
+        ? Promise.resolve(jsonResponse(200, { id: "u1", email: "seller@b.kz", is_admin: admin }))
+        : url === "/api/version"
+          ? Promise.resolve(jsonResponse(200, { ...noUpdate, install_method: method }))
+          : url === "/api/shops"
+            ? Promise.resolve(jsonResponse(200, []))
+            : Promise.resolve(emptyResponse(204)),
+    );
+    render(<AppShell>x</AppShell>);
+    await screen.findByRole("button", { name: t.ui.logoutAll });
+    await vi.waitFor(() =>
+      expect(fetchMock.mock.calls.filter((c) => c[0] === "/api/version").length).toBeGreaterThan(0),
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByRole("link", { name: "Ключ шифрования" })).not.toBeInTheDocument();
+    expect(document.querySelector('a[href="/key"]')).toBeNull();
+  });
+
+  it("версия запрашивается один раз, плашка обновления берёт её из каркаса", async () => {
+    fetchMock.mockImplementation((url: string) =>
+      url === "/api/auth/me"
+        ? Promise.resolve(jsonResponse(200, { id: "u1", email: "seller@b.kz", is_admin: true }))
+        : url === "/api/version"
+          ? Promise.resolve(
+              jsonResponse(200, { ...noUpdate, update_available: true, latest: "9.9.9", current: "0.1.0" }),
+            )
+          : url === "/api/shops"
+            ? Promise.resolve(jsonResponse(200, []))
+            : Promise.resolve(emptyResponse(204)),
+    );
+    render(<AppShell>x</AppShell>);
+    expect(await screen.findByRole("status")).toHaveTextContent("9.9.9");
+    expect(fetchMock.mock.calls.filter((c) => c[0] === "/api/version").length).toBe(1);
+  });
+
   it("503 на logout-all: ошибка на странице, перехода нет, кнопки снова активны", async () => {
     signedInWith(() => Promise.resolve(jsonResponse(503, { code: "server_busy" })));
     render(<AppShell>x</AppShell>);

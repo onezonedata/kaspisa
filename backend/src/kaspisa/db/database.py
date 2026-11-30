@@ -95,6 +95,8 @@ def create_database(url: str, *, cipher: SecretCipher | None = None) -> Database
     # autoflush=False: отправка в базу только через flush/commit под run_guarded,
     # иначе IntegrityError с DETAIL строки выходит из обычного запроса.
     # hide_parameters: значения запросов (хеши, шифртексты) не попадают в тексты ошибок.
-    engine = create_async_engine(url, hide_parameters=True)
+    # pool_pre_ping: оборванное соединение (восстановление копии, пересоздание db)
+    # заменяется новым до выдачи из пула, перезапуск api и worker не нужен.
+    engine = create_async_engine(url, hide_parameters=True, pool_pre_ping=True)
     factory = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
     return Database(factory, cipher=cipher, engine=engine)

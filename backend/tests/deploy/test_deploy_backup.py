@@ -142,6 +142,29 @@ def test_manual_keeps_three(box: Box) -> None:
     assert len(box.names("manual-")) == 3
 
 
+def test_dump_restore_class_keeps_three_and_leaves_others(box: Box) -> None:
+    """Т29а (этап 26): класс `restore` — страховочная копия, хранится 3; другие классы не задеты."""
+    old = [box.put("restore", timedelta(days=d)) for d in range(3, 0, -1)]
+    daily = [box.put("daily", timedelta(days=d)) for d in range(1, 3)]
+    manual = box.put("manual", timedelta(days=1))
+    done = box.run("dump", "restore")
+    assert done.returncode == 0, done.stderr
+    names = box.names("restore-")
+    assert len(names) == 3
+    assert old[0].name not in names
+    assert all(p.name in names for p in old[1:])
+    new = [n for n in names if n not in {p.name for p in old}]
+    assert len(new) == 1
+    assert stat.S_IMODE((box.dir / new[0]).stat().st_mode) == 0o600
+    assert all(p.exists() for p in daily) and manual.exists()
+    # Прежние классы по-прежнему ограничены своим числом.
+    for klass, keep in (("daily", 7), ("manual", 3), ("update", 3)):
+        for i in range(keep + 1):
+            box.put(klass, timedelta(days=30 + i))
+        assert box.run("dump", klass).returncode == 0
+        assert len([n for n in box.names(f"{klass}-") if n.endswith(".dump")]) == keep
+
+
 @pytest.mark.parametrize("name", ["../x.dump", "/etc/passwd", "/backups/../x.dump", "x.dump"])
 def test_restore_rejects_bad_names(box: Box, name: str) -> None:
     """Имя копии — только `<каталог>/(daily|manual)-<метка>.dump`; psql и pg_restore молчат."""

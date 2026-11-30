@@ -72,9 +72,10 @@ class GuardMiddleware:
                     headers = [
                         h
                         for h in message.get("headers", [])  # type: ignore[attr-defined]
-                        if h[0].lower() != b"cache-control"
+                        if h[0].lower() not in (b"cache-control", b"pragma")
                     ]
                     headers.append((b"cache-control", b"no-store"))
+                    headers.append((b"pragma", b"no-cache"))
                     message = {**message, "headers": headers}
                 renewed = scope.get("state", {}).get(RENEWED_COOKIE_STATE)
                 if renewed:
@@ -128,6 +129,7 @@ async def _production_deps(app: FastAPI) -> AsyncIterator[None]:
         worker_prefix=REDIS_PREFIX,
         release_check=ReleaseCheck(api_settings.update_repo, app_version("kaspisa")),
         notifier=notifier,
+        install_method=api_settings.install_method,
     )
     try:
         # Выход из контекста останавливает цикл и закрывает `Notifier`.

@@ -314,6 +314,10 @@ export interface UiMessages {
   userLinkCopy: string;
   userLinkCopied: string;
   userLinkDone: string;
+  // Обновление через compose.yml (этап 26)
+  updateCommandWindows: string;
+  updateCommandUnix: string;
+  updateCommandHint: string;
 }
 
 export interface Messages {

@@ -1,32 +1,24 @@
-import { render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 
-import { jsonResponse, stubFetch } from "@/test/http";
+import type { VersionOut } from "@/api/types";
 import { t } from "@/i18n";
 import { UpdateBanner } from "./UpdateBanner";
 
-let fetchMock: ReturnType<typeof stubFetch>;
-
-beforeEach(() => {
-  fetchMock = stubFetch();
-});
-
-const available = {
+const available: VersionOut = {
   update_available: true,
   latest: "0.2.0",
   current: "0.1.0",
   release_url: "https://github.com/o/r/releases/tag/v0.2.0",
+  install_method: "script",
 };
 
-async function requested() {
-  await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/version", expect.anything()));
-}
+const RELEASE = "https://github.com/onezonedata/kaspisa/releases/latest/download/compose.yml";
 
 describe("UpdateBanner (Т11–Т14)", () => {
-  it("Т11: показывает версии и безопасную ссылку на релиз", async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, available));
-    render(<UpdateBanner />);
-    const link = await screen.findByRole("link", { name: t.ui.updateHow });
+  it("Т11: показывает версии и безопасную ссылку на релиз", () => {
+    render(<UpdateBanner data={available} />);
+    const link = screen.getByRole("link", { name: t.ui.updateHow });
     expect(link).toHaveAttribute("href", available.release_url);
     expect(link).toHaveAttribute("target", "_blank");
     expect(link.getAttribute("rel")).toContain("noopener");
@@ -35,36 +27,34 @@ describe("UpdateBanner (Т11–Т14)", () => {
     expect(screen.getByRole("status")).toHaveTextContent("0.1.0");
   });
 
-  it.each([
-    ["обновления нет", { ...available, update_available: false }],
-    ["latest пуст", { ...available, latest: null }],
-  ])("Т12: %s — ничего не рисует", async (_name, body) => {
-    fetchMock.mockResolvedValue(jsonResponse(200, body));
-    const { container } = render(<UpdateBanner />);
-    await requested();
-    await new Promise((r) => setTimeout(r, 0));
-    expect(container).toBeEmptyDOMElement();
+  it("Т42: compose — две строки команды обновления (curl.exe и curl), без update.sh", () => {
+    const { container } = render(<UpdateBanner data={{ ...available, install_method: "compose" }} />);
+    const stop = "docker compose stop api worker";
+    expect(screen.getByText(`${stop}; curl.exe -fLO ${RELEASE}; docker compose up -d`)).toBeInTheDocument();
+    expect(screen.getByText(`${stop}; curl -fLO ${RELEASE}; docker compose up -d`)).toBeInTheDocument();
+    expect(container.textContent).not.toContain("update.sh");
+  });
+
+  it("Т42: script — как раньше, без compose.yml", () => {
+    const { container } = render(<UpdateBanner data={available} />);
+    expect(container.textContent).not.toContain("compose.yml");
+    expect(container.textContent).not.toContain("curl");
   });
 
   it.each([
-    ["401", () => Promise.resolve(jsonResponse(401, { code: "unauthenticated" }))],
-    ["500", () => Promise.resolve(jsonResponse(500, { code: "internal_error" }))],
-    ["сеть", () => Promise.reject(new TypeError("fail"))],
-  ])("Т13: %s — ничего не рисует, ошибки нет", async (_name, answer) => {
-    fetchMock.mockImplementation(answer);
-    const { container } = render(<UpdateBanner />);
-    await requested();
-    await new Promise((r) => setTimeout(r, 0));
+    ["обновления нет", { ...available, update_available: false }],
+    ["latest пуст", { ...available, latest: null }],
+    ["данных нет (ошибка запроса)", null],
+    ["данные ещё грузятся", undefined],
+  ])("Т12, Т13: %s — ничего не рисует, ошибки нет", (_name, data) => {
+    const { container } = render(<UpdateBanner data={data} />);
     expect(container).toBeEmptyDOMElement();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("Т14: чужой адрес не становится ссылкой, текст остаётся", async () => {
-    fetchMock.mockResolvedValue(
-      jsonResponse(200, { ...available, release_url: "javascript:alert(1)" }),
-    );
-    render(<UpdateBanner />);
-    expect(await screen.findByRole("status")).toHaveTextContent("0.2.0");
+  it("Т14: чужой адрес не становится ссылкой, текст остаётся", () => {
+    render(<UpdateBanner data={{ ...available, release_url: "javascript:alert(1)" }} />);
+    expect(screen.getByRole("status")).toHaveTextContent("0.2.0");
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 });

@@ -497,6 +497,20 @@ def test_t2_mirror_composition(built: Built) -> None:
 
 
 @needs_release
+def test_t23a_mirror_has_compose_install_files(built: Built) -> None:
+    """Т23а (этап 26): шаблон compose.yml, скрипты и образ kaspisa-db лежат в зеркале."""
+    assert built.done.returncode == 0, output(built.done)
+    for rel in (
+        "deploy/compose/setup.sh",
+        "deploy/compose/render.sh",
+        "deploy/compose/compose.template.yml",
+        "deploy/db.Dockerfile",
+        "backend/docker/secrets-env.sh",
+    ):
+        assert (built.mirror / rel).is_file(), rel
+
+
+@needs_release
 def test_t3_mirror_has_no_forbidden_content(built: Built) -> None:
     """Т3: записи denylist (с нормализацией), закрытые пути, ссылки и файлы окружения."""
     assert built.done.returncode == 0, output(built.done)

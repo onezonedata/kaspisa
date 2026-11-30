@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from importlib.metadata import version as app_version
-from typing import TYPE_CHECKING, Annotated, Protocol
+from typing import TYPE_CHECKING, Annotated, Literal, Protocol
 
 from fastapi import Depends, Request, Response
 from pydantic import Field
@@ -81,6 +81,9 @@ class ApiSettings(BaseSettings):
     cookie_secure: bool = True
     # Репозиторий GitHub `owner/repo` для проверки новой версии; пусто - проверка выключена.
     update_repo: str = Field(default="", pattern=r"^([A-Za-z0-9-]+/[A-Za-z0-9._-]+)?$")
+    # Способ установки (ADR 0041): `compose` задаёт только compose.yml выпуска; от него зависят
+    # подсказка об обновлении и показ ключа.
+    install_method: Literal["script", "compose"] = "script"
 
 
 def _disabled_release_check() -> ReleaseCheck:
@@ -125,6 +128,7 @@ class ApiDeps:
     worker_prefix: str = REDIS_PREFIX
     release_check: ReleaseCheck = field(default_factory=lambda: _disabled_release_check())
     notifier: Notifier | None = None  # уведомления в Telegram (ADR 0025)
+    install_method: Literal["script", "compose"] = "script"
 
 
 @dataclass(frozen=True)

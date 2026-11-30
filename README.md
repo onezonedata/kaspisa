@@ -8,7 +8,7 @@
 
 ## Установка и эксплуатация
 
-- Установка на свой компьютер (Windows через WSL, macOS, Linux): [docs/install.md](docs/install.md), раздел «1. Локально».
+- Установка на свой компьютер одним файлом (Windows без WSL, macOS, Linux; нужны Docker Desktop или Docker Engine): [docs/install.md](docs/install.md), раздел «1. Локально». Через WSL и bash: раздел «1а».
 - Установка на сервер: [docs/install.md](docs/install.md), раздел «2. Сервер одной командой».
 - Эксплуатация, резервные копии, обновление: [docs/deploy.md](docs/deploy.md).
 

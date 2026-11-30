@@ -18,5 +18,5 @@ WORKDIR /app
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1
 COPY --from=build /app/.venv ./.venv
 COPY alembic ./alembic
-COPY docker/start-api.sh ./docker/start-api.sh
+COPY docker ./docker
 USER 10001

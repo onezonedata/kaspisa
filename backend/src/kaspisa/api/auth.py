@@ -22,6 +22,7 @@ from kaspisa.api.deps import (
     ApiDeps,
     CurrentPrincipal,
     Deps,
+    Principal,
     set_session_cookie,
 )
 from kaspisa.api.errors import ApiError
@@ -207,14 +208,13 @@ async def me(principal: CurrentPrincipal, deps: Deps) -> UserOut:
     return UserOut(id=user.id, email=user.email, is_admin=user.is_admin)
 
 
-@router.post("/confirm-password", status_code=204)
-async def confirm_password(
-    body: PasswordConfirmIn, request: Request, principal: CurrentPrincipal, deps: Deps
-) -> Response:
-    """Повторный ввод пароля перед опасной правкой границ (ADR 0024).
+async def verify_current_password(
+    request: Request, principal: Principal, deps: ApiDeps, password: str
+) -> None:
+    """Проверяет пароль пользователя сессии: 429 при превышении предела, 403 `password_invalid`.
 
     Счётчик растёт до проверки и считается по пользователю: украденную cookie нельзя размножить
-    на сессии. Верный пароль открывает окно на 10 минут для токена этой сессии.
+    на сессии. Используется в `confirm-password`; окно подтверждения не трогает.
     """
     left = await deps.state.hit(
         f"pw_confirm_fail:{principal.user_id}",
@@ -227,7 +227,7 @@ async def confirm_password(
         user = await scope.users.get(principal.user_id)
     if user is None:
         raise ApiError(401, "unauthenticated")
-    if not await verify_password_async(body.password, user.password_hash):
+    if not await verify_password_async(password, user.password_hash):
         async with deps.database.tenant(principal.tenant_id) as scope:
             await scope.owner_events.add(
                 kind=OwnerEventKind.PASSWORD_CONFIRM_FAILED, user_id=user.id, ip=client_ip(request)
@@ -236,6 +236,17 @@ async def confirm_password(
         # 403, а не 401: интерфейс на `unauthenticated` уводит на вход
         raise ApiError(403, "password_invalid")
     await deps.state.clear_password_failures(user.id)
+
+
+@router.post("/confirm-password", status_code=204)
+async def confirm_password(
+    body: PasswordConfirmIn, request: Request, principal: CurrentPrincipal, deps: Deps
+) -> Response:
+    """Повторный ввод пароля перед опасной правкой границ (ADR 0024).
+
+    Верный пароль открывает окно на 10 минут для токена этой сессии.
+    """
+    await verify_current_password(request, principal, deps, body.password)
     token = request.cookies.get(SESSION_COOKIE)
     if token:
         await deps.state.mark_password_confirmed(token)

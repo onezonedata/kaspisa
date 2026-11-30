@@ -1,0 +1,205 @@
+# kaspisa @VERSION@. Не правьте: обновление перезапишет файл. Настройки — data/settings.env
+# Установка одним файлом (ADR 0041): docker compose up -d. Секреты и копии базы — в папке data рядом.
+name: kaspisa-local
+
+services:
+  # Одноразово создаёт data/secrets и data/backups, не трогая существующие секреты.
+  setup:
+    image: @PREFIX@/kaspisa-db:@VERSION@
+    entrypoint: [bash, /opt/kaspisa/deploy/compose/setup.sh]
+    restart: "no"
+    volumes:
+      - .:/project:ro
+      - ./data:/project/data
+      - pgdata:/pgdata:ro
+
+  db:
+    image: @PREFIX@/kaspisa-db:@VERSION@
+    entrypoint: [bash, /opt/kaspisa/deploy/compose/db-entrypoint.sh]
+    command: [postgres, -c, log_error_verbosity=terse]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: kaspisa
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password/postgres_password
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./data/secrets/postgres_password:/run/secrets/postgres_password:ro
+      - ./data/secrets/db_owner_password:/run/secrets/db_owner_password:ro
+      - ./data/secrets/db_app_password:/run/secrets/db_app_password:ro
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, bash, /opt/kaspisa/deploy/compose/db-health.sh]
+      interval: 3s
+      timeout: 6s
+      retries: 60
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # Копия перед миграцией, если сменилась версия и база не пуста.
+  pre-migrate:
+    image: @PREFIX@/kaspisa-db:@VERSION@
+    entrypoint: [bash, /opt/kaspisa/deploy/compose/as-owner.sh]
+    command: [bash, /opt/kaspisa/deploy/compose/pre-migrate.sh]
+    restart: "no"
+    environment:
+      KASPISA_VERSION: "@VERSION@"
+      PGHOST: db
+      PGUSER: kaspisa
+      PGDATABASE: kaspisa
+      KASPISA_PGPASSWORD_FILE: /run/secrets/db_owner_password/db_owner_password
+    volumes:
+      - ./data/backups:/backups
+      - ./data/secrets/db_owner_password:/run/secrets/db_owner_password:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+  migrate:
+    image: @PREFIX@/kaspisa-backend:@VERSION@
+    entrypoint: [sh, docker/secrets-env.sh]
+    command: [alembic, -c, alembic/alembic.ini, upgrade, head]
+    restart: "no"
+    environment:
+      KASPISA_DB_USER: kaspisa
+      KASPISA_DB_PASSWORD_FILE: /run/secrets/db_owner_password/db_owner_password
+    volumes:
+      - ./data/secrets/db_owner_password:/run/secrets/db_owner_password:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      pre-migrate:
+        condition: service_completed_successfully
+
+  api:
+    image: @PREFIX@/kaspisa-backend:@VERSION@
+    entrypoint: [sh, docker/secrets-env.sh]
+    command: [sh, docker/start-api.sh]
+    restart: unless-stopped
+    stop_grace_period: 300s
+    networks: [default, app]
+    environment:
+      KASPISA_MODE: local
+      KASPISA_COOKIE_SECURE: "false"
+      KASPISA_UPDATE_REPO: onezonedata/kaspisa
+      KASPISA_INSTALL_METHOD: compose
+      KASPISA_REDIS_URL: redis://redis:6379/0
+      KASPISA_DB_USER: kaspisa_app
+      KASPISA_DB_PASSWORD_FILE: /run/secrets/db_app_password/db_app_password
+      KASPISA_ENCRYPTION_KEY_FILE: /run/secrets/encryption_key/encryption_key
+    volumes:
+      - ./data/secrets/encryption_key:/run/secrets/encryption_key:ro
+      - ./data/secrets/db_app_password:/run/secrets/db_app_password:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # Запись цен включает KASPISA_DRY_RUN=false в data/settings.env; без файла бот только считает.
+  worker:
+    image: @PREFIX@/kaspisa-backend:@VERSION@
+    entrypoint: [sh, docker/secrets-env.sh]
+    command: [python, -m, kaspisa.worker]
+    restart: unless-stopped
+    stop_grace_period: 300s
+    env_file:
+      - path: ./data/settings.env
+        required: false
+    environment:
+      KASPISA_REDIS_URL: redis://redis:6379/0
+      KASPISA_DB_USER: kaspisa_app
+      KASPISA_DB_PASSWORD_FILE: /run/secrets/db_app_password/db_app_password
+      KASPISA_ENCRYPTION_KEY_FILE: /run/secrets/encryption_key/encryption_key
+    volumes:
+      - ./data/secrets/encryption_key:/run/secrets/encryption_key:ro
+      - ./data/secrets/db_app_password:/run/secrets/db_app_password:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  web:
+    image: @PREFIX@/kaspisa-web:@VERSION@
+    restart: unless-stopped
+    networks: [app]
+    ports:
+      - "127.0.0.1:@PORT@:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/login').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # Копии базы: раз в сутки, в data/backups, под UID владельца папки.
+  backup:
+    image: @PREFIX@/kaspisa-db:@VERSION@
+    entrypoint: [bash, /opt/kaspisa/deploy/compose/as-owner.sh]
+    command: [bash, /opt/kaspisa/deploy/backup.sh, loop]
+    restart: unless-stopped
+    environment:
+      PGHOST: db
+      PGUSER: kaspisa
+      PGDATABASE: kaspisa
+      KASPISA_PGPASSWORD_FILE: /run/secrets/db_owner_password/db_owner_password
+    volumes:
+      - ./data/backups:/backups
+      - ./data/secrets/db_owner_password:/run/secrets/db_owner_password:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Восстановление: docker compose run --rm restore ИМЯ.dump. Через `up` не запускается.
+  restore:
+    image: @PREFIX@/kaspisa-db:@VERSION@
+    profiles: [restore]
+    entrypoint: [bash, /opt/kaspisa/deploy/compose/as-owner.sh, bash, /opt/kaspisa/deploy/compose/restore.sh]
+    command: []
+    restart: "no"
+    environment:
+      PGHOST: db
+      PGUSER: postgres
+      PGDATABASE: kaspisa
+      KASPISA_PGPASSWORD_FILE: /run/secrets/postgres_password/postgres_password
+    volumes:
+      - ./data/backups:/backups
+      - ./data/secrets/postgres_password:/run/secrets/postgres_password:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+networks:
+  default: {}
+  # web <-> api: единственная связь web с серверной частью.
+  app: {}
+
+volumes:
+  pgdata:
+  redisdata:
