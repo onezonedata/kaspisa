@@ -108,7 +108,7 @@ def test_second_run_changes_nothing(site: Site) -> None:
     """Т15: повторный запуск не меняет ни содержимое, ни mtime."""
     assert site.run().returncode == 0
     before = site.files()
-    assert len(before) == 4
+    assert len(before) == 5  # четыре секрета и settings.env
     assert site.run().returncode == 0
     assert site.files() == before
 
@@ -268,3 +268,53 @@ exec {real_ln} "$@"
     assert site.secret("encryption_key").read_text(encoding="utf-8").strip() == KEY_OTHER
     leftovers = [p for p in (site.data / "secrets").rglob(".*.tmp*")]
     assert leftovers == []
+
+
+def _settings_lines(site: Site) -> list[str]:
+    """Строки data/settings.env без комментариев и пустых."""
+    text = (site.data / "settings.env").read_text(encoding="utf-8")
+    return [s for s in text.splitlines() if s.strip() and not s.lstrip().startswith("#")]
+
+
+def test_first_run_creates_settings_with_write_disabled(site: Site) -> None:
+    """Первый запуск кладёт data/settings.env: запись выключена, подсказка, как включить."""
+    done = site.run()
+    assert done.returncode == 0, done.stderr
+    path = site.data / "settings.env"
+    assert _settings_lines(site) == ["KASPISA_DRY_RUN=true"]
+    text = path.read_text(encoding="utf-8")
+    assert "docker compose up -d" in text
+    assert "false" in text
+    assert _mode(path) == 0o600
+    assert "settings.env" in done.stdout
+
+
+def test_existing_settings_are_never_overwritten(site: Site) -> None:
+    """Файл владельца (запись включена, свои строки) не меняется ни содержимым, ни mtime."""
+    site.data.mkdir(parents=True)
+    path = site.data / "settings.env"
+    path.write_text("KASPISA_DRY_RUN=false\n", encoding="utf-8")
+    mtime = path.stat().st_mtime_ns
+    assert site.run().returncode == 0
+    assert path.read_text(encoding="utf-8") == "KASPISA_DRY_RUN=false\n"
+    assert path.stat().st_mtime_ns == mtime
+
+
+def test_existing_install_without_settings_gets_them_on_update(site: Site) -> None:
+    """Старая установка: база и секреты есть, settings.env нет — файл появляется с true."""
+    assert site.run().returncode == 0
+    (site.data / "settings.env").unlink()
+    site.db_exists()
+    done = site.run()
+    assert done.returncode == 0, done.stderr
+    assert _settings_lines(site) == ["KASPISA_DRY_RUN=true"]
+
+
+def test_refused_run_does_not_create_settings(site: Site) -> None:
+    """Отказ (база есть, секрета нет) не создаёт settings.env."""
+    assert site.run().returncode == 0
+    (site.data / "settings.env").unlink()
+    site.secret("encryption_key").unlink()
+    site.db_exists()
+    assert site.run().returncode == 1
+    assert not (site.data / "settings.env").exists()

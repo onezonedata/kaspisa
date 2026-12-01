@@ -150,3 +150,33 @@ def test_t46_deploy_and_security_docs_describe_secrets() -> None:
     assert "Ключ по HTTP не отдаётся" in security
     assert "Храните их раздельно" in security
     assert "Каждый сервис подключает только свои папки секретов" in security
+
+
+def test_local_section_write_mode_and_update_steps() -> None:
+    """Раздел «1»: как включить запись цен и как узнать о выпуске и обновиться."""
+    section = _install_local_section()
+    write = section[section.index("### Запись цен") :]
+    write = write[: write.index("\n### ", 1)]
+    # Файл создаёт setup со строкой true; владелец меняет её на false.
+    assert "data/settings.env" in write
+    assert "KASPISA_DRY_RUN=false" in write
+    assert "при первом запуске kaspisa создаёт его" in write
+    assert 'Set-Content -Path data\\settings.env -Value "KASPISA_DRY_RUN=false"' in write
+    assert "echo KASPISA_DRY_RUN=false > data/settings.env" in write
+    assert "docker compose up -d" in write
+    assert "dry_run=False" in write
+    assert "«работает»" in write
+    assert "KASPISA_DRY_RUN=true" in write
+    update = section[section.index("### Обновление") :]
+    update = update[: update.index("\n### ", 1)]
+    assert "Вышла версия" in update
+    assert "https://github.com/onezonedata/kaspisa/releases" in update
+    assert re.search(
+        r"docker compose stop api worker\n\s*curl\.exe -fLO \S+\n\s*docker compose up -d", update
+    )
+    assert "data/backups" in update
+    # Что остаётся после обновления: данные, папка data и settings.env.
+    assert "settings.env" in update
+    deploy = (REPO / "docs" / "deploy.md").read_text(encoding="utf-8")
+    eight = deploy[deploy.index("## 8. Запись цен") : deploy.index("## 9.")]
+    assert "data/settings.env" in eight

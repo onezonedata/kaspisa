@@ -204,6 +204,7 @@ bash update.sh <метка или ветка>
 После установки в `.env` стоит `KASPISA_DRY_RUN=true`. Обработчик считает цены и пишет решения в журнал, но не отправляет их в Kaspi.
 
 - Включать запись — ваше решение. Измените `KASPISA_DRY_RUN=false` в `.env` и перезапустите worker: `docker compose -f docker-compose.prod.yml up -d --no-build worker` в чистой оболочке.
+- Установка через `compose.yml` (режим `local`): файла `.env` нет. Сервис `setup` при первом запуске создаёт `data/settings.env` со строкой `KASPISA_DRY_RUN=true` (существующий файл не трогает); замените её на `KASPISA_DRY_RUN=false` и выполните `docker compose up -d` в папке с `compose.yml`; пошагово — `docs/install.md`, раздел «1. Локально», «Запись цен».
 - Условия договора Kaspi о работе через сессию кабинета не изучены. Запись в Kaspi — на ваш риск.
 - Ограничение частоты запросов к kaspi.kz — 1 запрос в секунду на установку, пока не выполнен замер.
 

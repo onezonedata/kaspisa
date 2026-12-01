@@ -1,6 +1,7 @@
 #!/bin/bash
 # Сервис setup установки одним compose-файлом (ADR 0041, проект этапа 26, раздел 2.6).
 # Создаёт папки data, data/secrets, data/backups и четыре секрета: ключ шифрования и три пароля базы.
+# В конце кладёт data/settings.env с KASPISA_DRY_RUN=true, если файла нет (существующий не трогает).
 # Каждый секрет лежит в своей папке data/secrets/<имя>/<имя>: сервис подключает только свои папки.
 # Входы: KASPISA_PROJECT_DIR (умолчание /project), KASPISA_PGDATA_DIR (умолчание /pgdata, только чтение).
 # Значения секретов никогда не печатаются: ни в stdout, ни в сообщения об ошибках. Трассировки нет.
@@ -130,12 +131,34 @@ create_secret() {
     valid_secret "$n" "$target" || fail "файл data/secrets/$n/$n не удалось создать или он повреждён"
 }
 
+# create_settings: data/settings.env с выключенной записью цен, только если файла нет.
+# Файл владельца не трогается никогда: ни содержимое, ни права.
+create_settings() {
+    local target=$DATA/settings.env tmp
+    [ -e "$target" ] && return 0
+    tmp=$DATA/.settings.env.tmp.$$
+    cat >"$tmp" <<'EOF'
+# Настройки kaspisa. После правки выполните в этой папке: docker compose up -d
+# Запись цен в Kaspi: true — бот только считает цены (по умолчанию), false — отправляет их в Kaspi.
+# Включать запись — решение владельца. Перед этим задайте у товаров минимальную и максимальную цену,
+# затем переведите магазин в интерфейсе в режим «работает».
+KASPISA_DRY_RUN=true
+EOF
+    if ! ln "$tmp" "$target" 2>/dev/null && [ ! -e "$target" ]; then
+        mv -n "$tmp" "$target" 2>/dev/null || true
+    fi
+    rm -f "$tmp"
+    [ -f "$target" ] || fail "файл data/settings.env не удалось создать"
+    set_perm 600 "$target"
+    echo "setup: создан data/settings.env (запись цен выключена)"
+}
+
 mkdir -p "$DATA" "$SECRETS" "$BACKUPS"
 for n in $NAMES; do mkdir -p "$SECRETS/$n"; done
 apply_dir_perms
 
 # Остатки временных файлов оборванного запуска.
-rm -f "$SECRETS"/*/.*.tmp "$SECRETS"/*/.*.tmp.*
+rm -f "$SECRETS"/*/.*.tmp "$SECRETS"/*/.*.tmp.* "$DATA"/.settings.env.tmp.*
 
 DB_EXISTS=0
 [ -e "$PGDATA_DIR/PG_VERSION" ] && DB_EXISTS=1
@@ -167,6 +190,7 @@ fi
 for n in $missing; do create_secret "$n"; done
 apply_dir_perms
 apply_file_perms
+create_settings
 
 if [ -n "$missing" ]; then
     echo "setup: созданы секреты:${missing}"
