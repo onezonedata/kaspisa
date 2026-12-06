@@ -8,7 +8,7 @@ import ast
 from pathlib import Path
 
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, assume, given, settings
 from hypothesis import strategies as st
 from redis.asyncio import Redis
 from worker_testing import (
@@ -195,7 +195,6 @@ async def test_multi_city_write_sends_one_in_bounds_price_to_every_city(
     others=st.lists(st.integers(1, 10_000), max_size=12),
     own_in_card=st.booleans(),
     listing=st.booleans(),
-    excluded=st.sets(st.integers(0, 11), max_size=4),
     bounds=st.sampled_from([(None, None), (100, None), (None, 5000)]),
 )
 async def test_unbounded_products_are_never_written(
@@ -203,7 +202,6 @@ async def test_unbounded_products_are_never_written(
     others: list[int],
     own_in_card: bool,
     listing: bool,
-    excluded: set[int],
     bounds: tuple[int | None, int | None],
     rig: Rig,
     redis_client: Redis,
@@ -244,7 +242,6 @@ async def test_unbounded_products_are_never_written(
         s=p.shop.shop_id,
     )
     p.sctx.access.shop.bot_mode = "live"
-    p.sctx.shop.excluded_merchant_ids = [f"c{i}" for i in excluded]
     await check_product(p.sctx, await p.product())
     assert p.client.sent == []
     assert "set_price" not in p.client.methods()
@@ -259,3 +256,99 @@ async def test_unbounded_products_are_never_written(
     )[0]
     assert row[0] is None
     assert row[1] == "bounds_missing" or row[2] is not None
+
+
+@settings(
+    max_examples=25,
+    deadline=None,
+    suppress_health_check=[HealthCheck.function_scoped_fixture],
+)
+@given(
+    strategy=st.sampled_from(["below", "match"]),
+    min_reached=st.sampled_from(["next_place", "min_price", "recommended"]),
+    low=st.integers(1, 2000),
+    span=st.integers(0, 2000),
+    own_offset=st.integers(0, 2000),
+    others=st.lists(st.integers(1, 5000), max_size=6),
+    step=st.integers(1, 300),
+)
+async def test_sent_price_is_always_inside_bounds_for_every_strategy_and_option(
+    strategy: str,
+    min_reached: str,
+    low: int,
+    span: int,
+    own_offset: int,
+    others: list[int],
+    step: int,
+    rig: Rig,
+    redis_client: Redis,
+    redis_prefix: str,
+) -> None:
+    """Т59: при любой стратегии и опции уходит ровно цена движка, она в [мин, рек] и не текущая.
+
+    Текущая цена всегда в границах, а примеры, где движок цену не меняет, отбрасываются:
+    иначе тест проходил бы вхолостую, не дойдя до `set_price`.
+    """
+    from kaspisa.kaspi.models import Offer, OffersPage
+    from kaspisa.pricing import (
+        MinReached,
+        PricingSettings,
+        Strategy,
+        decide_price,
+    )
+    from kaspisa.pricing import Offer as EngineOffer
+    from kaspisa.worker.cycle import check_product
+
+    high = low + span
+    own = low + own_offset % (span + 1)
+    expected = decide_price(
+        own,
+        [EngineOffer("own", own), *(EngineOffer(f"c{i}", pr) for i, pr in enumerate(others))],
+        PricingSettings(
+            strategy=Strategy(strategy),
+            min_reached=MinReached(min_reached),
+            min_price=low,
+            max_price=high,
+            step=step,
+            own_merchant_id="own",
+        ),
+    )
+    assume(expected.new_price is not None)
+    p = await prepare(rig, redis_client, redis_prefix, dry_run=False)
+    p.client.price = own
+    offers = [
+        Offer.model_validate({"merchantId": f"c{i}", "merchantName": f"c{i}", "price": price})
+        for i, price in enumerate(others)
+    ]
+    offers.insert(
+        0,
+        Offer.model_validate(
+            {"merchantId": p.shop.merchant_uid, "merchantName": "own", "price": own}
+        ),
+    )
+    p.client.offers_page = OffersPage(offers=offers, total=len(offers))
+    await execute(
+        rig,
+        "UPDATE product SET min_price=:lo, max_price=:hi, step=:st WHERE id=:p",
+        lo=low,
+        hi=high,
+        st=step,
+        p=p.product_id,
+    )
+    await execute(
+        rig,
+        "UPDATE shop SET bot_mode='live', strategy=:s, min_reached=:m, claimed_by='w1', "
+        "claimed_until=:u WHERE id=:i",
+        s=strategy,
+        m=min_reached,
+        u=NOW.replace(year=2040),
+        i=p.shop.shop_id,
+    )
+    p.sctx.access.shop.bot_mode = "live"
+    p.sctx.shop.strategy = strategy
+    p.sctx.shop.min_reached = min_reached
+    await check_product(p.sctx, await p.product())
+    sent = [price for _, prices in p.client.sent for price in prices.values()]
+    assert sent, "пример дошёл до движка с новой ценой, но запись не ушла"
+    assert set(sent) == {expected.new_price}
+    assert all(low <= price <= high and price != own for price in sent)

@@ -89,8 +89,8 @@ async def _row(rig: Rig, product_id: int) -> dict[str, Any]:
     rows = await fetch(
         rig,
         "SELECT current_price, position, position_over, competitors_count, first_place_price, "
-        "decision_reason, decision_target_price, decision_write, skip_reason, last_checked_at "
-        "FROM product WHERE id=:i",
+        "decision_reason, decision_target_price, decision_write, skip_reason, last_checked_at, "
+        "decision_place FROM product WHERE id=:i",
         i=product_id,
     )
     keys = [
@@ -104,6 +104,7 @@ async def _row(rig: Rig, product_id: int) -> dict[str, Any]:
         "decision_write",
         "skip_reason",
         "last_checked_at",
+        "decision_place",
     ]
     return dict(zip(keys, rows[0], strict=True))
 
@@ -152,6 +153,7 @@ async def test_unbounded_product_observed_with_bounds_missing(
     p = await _unbounded(rig, redis_client, redis_prefix)
     result = await _check(p)
     assert result is None
+    assert (await _row(rig, p.product_id))["decision_place"] is None  # Т58
     assert _numbers(await _row(rig, p.product_id)) == T9_NUMBERS
     assert await _journal(rig, p.product_id) == [T9_JOURNAL]
     _no_write(p)
@@ -178,13 +180,9 @@ async def test_unbounded_journal_follows_key(
     row = await _row(rig, p.product_id)
     assert (row["first_place_price"], row["position"]) == (2600, 3)
 
-    p.sctx.shop.excluded_merchant_ids = ["90100003"]
-    await _check(p)
-    rows = await _journal(rig, p.product_id)
-    assert len(rows) == 3
-    assert rows[-1][5:] == ("90100005", 2643)
-    row = await _row(rig, p.product_id)
-    assert (row["position"], row["first_place_price"]) == (3, 2600)  # ADR 0016
+    await _check(p)  # исключённых магазинов больше нет (ADR 0043): те же цифры, строки нет
+    assert len(await _journal(rig, p.product_id)) == 2
+    assert (await _row(rig, p.product_id))["decision_place"] is None
     _no_write(p)
 
 

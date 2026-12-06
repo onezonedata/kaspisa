@@ -16,7 +16,7 @@ from pydantic import (
 )
 
 from kaspisa.db import BotMode, OwnerEventKind
-from kaspisa.pricing.types import Strategy
+from kaspisa.pricing.types import MinReached, Strategy
 
 PASSWORD_MIN = 10
 PASSWORD_MAX = 128
@@ -140,20 +140,11 @@ class ShopCredentialsIn(_In):
 class ShopSettingsIn(_In):
     """Частичная правка: поле, которого нет в теле, не меняется (по `model_fields_set`)."""
 
-    strategy: Strategy = Strategy.BE_FIRST
+    strategy: Strategy = Strategy.BELOW
+    min_reached: MinReached = MinReached.NEXT_PLACE
     city_id: Annotated[str, StringConstraints(pattern=r"^[0-9]{1,32}$")] | None = None
-    excluded_merchant_ids: Annotated[
-        list[Annotated[str, StringConstraints(min_length=1, max_length=64)]],
-        Field(max_length=200),
-    ] = Field(default_factory=list)
     default_step: int = Field(default=1, ge=1, le=PRICE_MAX)
-    auto_raise_enabled: bool = True
     bot_mode: BotMode = BotMode.OFF
-
-    @field_validator("excluded_merchant_ids")
-    @classmethod
-    def _unique(cls, value: list[str]) -> list[str]:
-        return list(dict.fromkeys(value))
 
     @model_validator(mode="after")
     def _not_empty(self) -> Self:
@@ -173,10 +164,9 @@ class ShopOut(BaseModel):
     halt_reason: str | None
     halted_at: datetime | None
     strategy: str
+    min_reached: str
     city_id: str | None
-    excluded_merchant_ids: list[str]
     default_step: int
-    auto_raise_enabled: bool
     bot_mode: BotMode
     # Флаг `KASPISA_DRY_RUN` обработчика: `True` - запись запрещена всему серверу, `False` -
     # обработчик пишет цены у магазинов в режиме `live`, `None` - обработчик не отвечает.
@@ -216,8 +206,6 @@ class ProductSettingsIn(_In):
     """Частичная правка товара: поле, которого нет в теле, не меняется."""
 
     tracked: bool = False
-    auto_decrease: bool = False
-    auto_raise: bool = False
     min_price: Annotated[int, Field(ge=1, le=PRICE_MAX)] | None = None
     max_price: Annotated[int, Field(ge=1, le=PRICE_MAX)] | None = None
     step: int = Field(default=1, ge=1, le=PRICE_MAX)
@@ -233,8 +221,6 @@ class BulkChanges(_In):
     """Массово меняются только эти поля; границы цены - у каждого товара отдельно."""
 
     tracked: bool = False
-    auto_decrease: bool = False
-    auto_raise: bool = False
     step: int = Field(default=1, ge=1, le=PRICE_MAX)
 
     @model_validator(mode="after")
@@ -273,8 +259,6 @@ class ProductOut(BaseModel):
     master_sku: str
     title: str
     tracked: bool
-    auto_decrease: bool
-    auto_raise: bool
     min_price: int | None
     max_price: int | None
     step: int
@@ -295,6 +279,8 @@ class ProductOut(BaseModel):
     decision_reason: str | None
     decision_target_price: int | None
     decision_write: str | None
+    # Место, за которое борется бот (ADR 0043); None - не борется или решения нет.
+    decision_place: int | None
     pending_write: PendingWrite | None
 
 

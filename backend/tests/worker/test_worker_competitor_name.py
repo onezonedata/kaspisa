@@ -38,12 +38,11 @@ def _page(own_merchant: str, *others: tuple[str, str, int], own: int | None = 15
     return OffersPage(offers=offers, total=len(offers))
 
 
-async def _bounds(rig: Rig, p: Prepared, *, auto_raise: bool = False) -> None:
+async def _bounds(rig: Rig, p: Prepared) -> None:
     await execute(
         rig,
-        "UPDATE product SET min_price=1000, max_price=2000, step=1, auto_raise=:r WHERE id=:i",
+        "UPDATE product SET min_price=1000, max_price=2000, step=1 WHERE id=:i",
         i=p.product_id,
-        r=auto_raise,
     )
 
 
@@ -72,8 +71,7 @@ async def test_no_competitor_means_no_name(
     rig: Rig, redis_client: Redis, redis_prefix: str
 ) -> None:
     p = await prepare(rig, redis_client, redis_prefix, dry_run=True)
-    await _bounds(rig, p, auto_raise=True)
-    await execute(rig, "UPDATE shop SET auto_raise_enabled=true WHERE id=:i", i=p.shop.shop_id)
+    await _bounds(rig, p)
     p.client.price = 1500
     p.client.offers_page = _page(p.shop.merchant_uid)
     assert await run_one_slice(p.ctx, p.database)

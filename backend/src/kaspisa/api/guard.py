@@ -39,13 +39,10 @@ def next_anchor(new_min: int | None, anchor: int | None, dangerous: bool) -> int
 
 
 def bulk_is_dangerous(changes: BulkChanges, bot_mode: BotMode) -> bool:
-    """Массовое включение отслеживания или автоснижения опасно только в режиме `live`."""
+    """Массовое включение отслеживания опасно только в режиме `live` (ADR 0043)."""
     if bot_mode != BotMode.LIVE:
         return False
-    fields = changes.model_fields_set
-    return ("tracked" in fields and changes.tracked) or (
-        "auto_decrease" in fields and changes.auto_decrease
-    )
+    return "tracked" in changes.model_fields_set and changes.tracked
 
 
 async def ensure_password_confirmed(request: Request, deps: ApiDeps) -> None:

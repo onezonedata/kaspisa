@@ -9,6 +9,7 @@ import {
   compactCheckNotice,
   countText,
   lastCheckText,
+  placeText,
   priceText,
   trackedPosition,
 } from "./product-view";
@@ -166,7 +167,7 @@ describe("checkNotice: решение бота (Т57)", () => {
       decision_write: write,
     });
     expect(checkNotice(product)).toBe(
-      `Бот решил поставить ${formatPrice(699)}: ниже первого места; ${text}`,
+      `Бот решил поставить ${formatPrice(699)}: ниже конкурента; ${text}`,
     );
     expect(checkNotice(product)).not.toContain("Цена изменена");
   });
@@ -192,6 +193,57 @@ describe("checkNotice: решение бота (Т57)", () => {
     expect(checkNotice(skipped)).toBe(t.skipReason.response_format);
     const noBounds = makeProduct({ tracked: true, decision_reason: "out_of_bounds" });
     expect(checkNotice(noBounds)).toBe(t.ui.noBounds);
+  });
+});
+
+describe("placeText и место в решении (Т67)", () => {
+  const tracked = { tracked: true, min_price: 1000, max_price: 2000 };
+
+  it("null — ничего; 1, 2, 3 — тексты ADR 0043", () => {
+    expect(placeText(null)).toBeNull();
+    expect(placeText(1)).toBe("борется за 1-е место");
+    expect(placeText(2)).toBe("борется за 2-е место: цена конкурента на 1-м месте достигла минимальной");
+    expect(placeText(3)).toBe(
+      "борется за 3-е место: цены конкурентов на местах 1–2 достигли минимальной",
+    );
+    expect(placeText(5)).toContain("на местах 1–4");
+  });
+
+  it("«не менять»: причина, место, цель", () => {
+    const product = makeProduct({
+      ...tracked,
+      decision_reason: "already_at_target",
+      decision_place: 2,
+      decision_target_price: 1300,
+      decision_write: null,
+    });
+    expect(checkNotice(product)).toBe(
+      `Цена не меняется: цена уже равна цели, борется за 2-е место: цена конкурента на 1-м месте достигла минимальной, цель ${formatPrice(1300)}`,
+    );
+  });
+
+  it("запись: место идёт после причины", () => {
+    const product = makeProduct({
+      ...tracked,
+      decision_reason: "undercut_first",
+      decision_place: 1,
+      decision_target_price: 1290,
+      decision_write: "sent",
+    });
+    expect(checkNotice(product)).toBe(
+      `Бот решил поставить ${formatPrice(1290)}: ниже конкурента, борется за 1-е место; отправлено в Kaspi`,
+    );
+  });
+
+  it("место null — в тексте его нет", () => {
+    const product = makeProduct({
+      ...tracked,
+      decision_reason: "undercut_first",
+      decision_place: null,
+      decision_target_price: 1290,
+      decision_write: "sent",
+    });
+    expect(checkNotice(product)).not.toContain("борется");
   });
 });
 

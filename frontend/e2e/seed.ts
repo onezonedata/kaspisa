@@ -74,7 +74,8 @@ export function demoProducts(count = 12): Product[] {
       position: null,
     },
     { position: null, position_over: 20, competitors_count: 20 },
-    { auto_raise: true, position: 1 },
+    // Бот борется за второе место: конкурент на первом достиг минимальной (ADR 0043).
+    { decision_place: 2, position: 1 },
   ];
   return Array.from({ length: count }, (_, i) =>
     makeProduct({ ...base(i), ...variants[i % variants.length] }),

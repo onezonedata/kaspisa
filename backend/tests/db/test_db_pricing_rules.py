@@ -334,3 +334,60 @@ async def test_decision_repository_methods(database: Database, connection: Async
                 decision_write="sent",
                 checked_at=t1,
             )
+
+
+async def _place(database: Database, tenant: uuid.UUID, product: int) -> int | None:
+    async with database.tenant(_t(tenant)) as scope:
+        loaded = await scope.products.get(product)
+        assert loaded is not None
+        return loaded.decision_place
+
+
+async def test_decision_place_is_stored_and_reset(
+    database: Database, connection: AsyncConnection
+) -> None:
+    """Т47: место пишут `record_observation` и `record_write`; без параметра - `NULL`;
+    `record_skip` его обнуляет."""
+    tenant = await insert_tenant(connection)
+    shop = await insert_shop(connection, tenant)
+    product = await insert_product(connection, tenant, shop)
+    observation: dict[str, Any] = {
+        "current_price": 1290,
+        "position": 1,
+        "position_over": None,
+        "competitors_count": 2,
+        "first_place_price": 1000,
+        "decision_target_price": 1290,
+    }
+    t1 = NOW + timedelta(seconds=1)
+    async with database.tenant(_t(tenant)) as scope:
+        await scope.products.record_observation(
+            product,
+            **observation,
+            decision_reason="already_at_target",
+            decision_place=2,
+            checked_at=t1,
+        )
+        await scope.commit()
+    assert await _place(database, tenant, product) == 2
+    async with database.tenant(_t(tenant)) as scope:
+        await scope.products.record_observation(
+            product, **observation, decision_reason="already_at_target", checked_at=t1
+        )
+        await scope.commit()
+    assert await _place(database, tenant, product) is None
+    async with database.tenant(_t(tenant)) as scope:
+        await scope.products.record_write(
+            product,
+            decision_reason="undercut_first",
+            decision_target_price=1290,
+            decision_write="sent",
+            decision_place=3,
+            checked_at=t1,
+        )
+        await scope.commit()
+    assert await _place(database, tenant, product) == 3
+    async with database.tenant(_t(tenant)) as scope:
+        await scope.products.record_skip(product, SkipReason.LISTING_MISSING, t1)
+        await scope.commit()
+    assert await _place(database, tenant, product) is None

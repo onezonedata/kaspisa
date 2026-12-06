@@ -29,11 +29,9 @@ def _offer(merchant: str, price: int) -> Offer:
 
 
 async def _prepare_raising(rig: Rig, redis: Redis, prefix: str) -> Prepared:
-    """Режим без записи; повышение включено у товара и у магазина."""
+    """Режим без записи; цена может расти без выключателей (ADR 0043)."""
     database = rig.new_database()
     shop = await seed_shop(rig, database)
-    await execute(rig, "UPDATE product SET auto_raise = true")
-    await execute(rig, "UPDATE shop SET auto_raise_enabled = true")
     return await prepare(
         rig, redis, prefix, dry_run=True, database=database, shop=shop, client=FakeKaspiClient()
     )

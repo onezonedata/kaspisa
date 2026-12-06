@@ -43,7 +43,7 @@ async def _hold_active(ctx: SliceContext, product: Product) -> bool:
     return worker.clock() < write.sent_at + timedelta(seconds=PRICE_WRITE_HOLD_SECONDS)
 
 
-type Basis = tuple[int | None, int | None, int, bool, bool, bool]
+type Basis = tuple[int | None, int | None, int, bool]
 # итоги записи без отправки в Kaspi: решение при них зависит только от настроек товара
 NOT_SENT = frozenset(
     {
@@ -56,15 +56,8 @@ NOT_SENT = frozenset(
 
 
 def _basis(product: Product) -> Basis:
-    """Настройки товара, от которых зависит решение: границы, шаг, отслеживание, авто."""
-    return (
-        product.min_price,
-        product.max_price,
-        product.step,
-        product.tracked,
-        product.auto_decrease,
-        product.auto_raise,
-    )
+    """Настройки товара, от которых зависит решение: границы, шаг, отслеживание."""
+    return (product.min_price, product.max_price, product.step, product.tracked)
 
 
 async def _settings_unchanged(scope: TenantScope, product: Product, basis: Basis) -> bool:
@@ -104,6 +97,7 @@ async def check_product(ctx: SliceContext, product: Product) -> WriteResult | No
                 price, seen = observation
                 reason: str | None = None
                 target: int | None = None
+                place: int | None = None
                 if no_change is not None:
                     verdict, competitor_name, basis = no_change
                     # блокировка товара - первой строкой: журнал и решение в одной транзакции
@@ -111,6 +105,7 @@ async def check_product(ctx: SliceContext, product: Product) -> WriteResult | No
                         return  # товар правили: ни решения, ни строки; сброс остаётся
                     await journal_no_change(scope, product.id, verdict, price, competitor_name)
                     reason, target = verdict.reason.value, verdict.target_price
+                    place = verdict.place
                 await scope.products.record_observation(
                     product.id,
                     current_price=price,
@@ -120,6 +115,7 @@ async def check_product(ctx: SliceContext, product: Product) -> WriteResult | No
                     first_place_price=seen.first_place_price,
                     decision_reason=reason,
                     decision_target_price=target,
+                    decision_place=place,
                     checked_at=now,
                 )
             else:
@@ -162,9 +158,7 @@ async def check_product(ctx: SliceContext, product: Product) -> WriteResult | No
     if product.min_price is None or product.max_price is None:
         # без границ: цены конкурентов и решение «границы не заданы», движок и запись не вызываются
         seen = observe(page, own_merchant_id=merchant_uid, own_price=price)
-        cheapest = cheapest_competitor(
-            page.offers, merchant_uid, frozenset(shop.excluded_merchant_ids)
-        )
+        cheapest = cheapest_competitor(page.offers, merchant_uid)
         verdict = Decision(
             new_price=None,
             reason=Reason.BOUNDS_MISSING,
@@ -221,6 +215,7 @@ async def check_product(ctx: SliceContext, product: Product) -> WriteResult | No
             decision_reason=decision.reason.value,
             decision_target_price=decision.target_price or new_price,
             decision_write=write_code(result),
+            decision_place=decision.place,
             checked_at=worker.clock(),
         )
         await scope.commit()

@@ -49,11 +49,10 @@ def test_next_anchor(new: int | None, anchor: int | None, flag: bool, expected: 
     ("changes", "mode", "dangerous"),
     [
         ({"tracked": True}, BotMode.LIVE, True),
-        ({"auto_decrease": True}, BotMode.LIVE, True),
         ({"tracked": False, "step": 5}, BotMode.LIVE, False),
-        ({"auto_raise": True}, BotMode.LIVE, False),
-        ({"tracked": True, "auto_decrease": True}, BotMode.OFF, False),
-        ({"tracked": True, "auto_decrease": True}, BotMode.DRY_RUN, False),
+        ({"step": 5}, BotMode.LIVE, False),
+        ({"tracked": True}, BotMode.OFF, False),
+        ({"tracked": True}, BotMode.DRY_RUN, False),
     ],
 )
 def test_bulk_is_dangerous(changes: dict[str, object], mode: BotMode, dangerous: bool) -> None:

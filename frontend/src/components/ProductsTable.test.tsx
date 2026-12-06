@@ -168,6 +168,21 @@ describe("ProductsTable: подписи отслеживания (Т27)", () => 
   });
 });
 
+describe("ProductsTable: колонки (Т64)", () => {
+  it("14 колонок: без «Автоснижение» и «Автоповышение», «Макс.» стала «Рек.»", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, page([makeProduct({ sku: "SKU-1" })], 1)));
+    render(<ProductsTable shopId={SHOP} />);
+    await screen.findByText("SKU-1");
+    const headers = screen.getAllByRole("columnheader").map((h) => h.textContent);
+    expect(headers).toHaveLength(14);
+    expect(headers).not.toContain("Автоснижение");
+    expect(headers).not.toContain("Автоповышение");
+    expect(headers).not.toContain("Макс.");
+    expect(headers).toContain("Рек.");
+    expect(within(row("SKU-1")).getAllByRole("cell")).toHaveLength(14);
+  });
+});
+
 describe("ProductsTable: проверка товара (Т28)", () => {
   it("отслеживаемый без границ — noBoundsShort с полным текстом в подсказке; с границами и причиной — текст словаря", async () => {
     fetchMock.mockResolvedValue(
@@ -506,10 +521,6 @@ describe("ProductsTable: массовая правка (Т33, Т34)", () => {
   const actions: [string, Record<string, boolean>][] = [
     [t.ui.bulkTrackOn, { tracked: true }],
     [t.ui.bulkTrackOff, { tracked: false }],
-    [t.ui.bulkDecreaseOn, { auto_decrease: true }],
-    [t.ui.bulkDecreaseOff, { auto_decrease: false }],
-    [t.ui.bulkRaiseOn, { auto_raise: true }],
-    [t.ui.bulkRaiseOff, { auto_raise: false }],
   ];
 
   it("Выбрано: 2; каждое действие — тело с одним полем; после успеха выбор снят, список перезапрошен", async () => {
@@ -554,7 +565,7 @@ describe("ProductsTable: массовая правка (Т33, Т34)", () => {
       changes: { step: 5 },
     });
 
-    // свойство для всех 7 действий
+    // свойство для всех действий-переключателей
     pick("S7");
     for (const [label] of actions) {
       fireEvent.click(screen.getByRole("button", { name: label }));
@@ -566,7 +577,7 @@ describe("ProductsTable: массовая правка (Т33, Т34)", () => {
         (JSON.parse((call[1] as RequestInit).body as string) as { changes: object }).changes,
       );
       expect(keys).toHaveLength(1);
-      expect(["tracked", "auto_decrease", "auto_raise", "step"]).toContain(keys[0]);
+      expect(["tracked", "step"]).toContain(keys[0]);
     }
   });
 

@@ -20,7 +20,6 @@ from api_testing import (
     seed_product,
     seed_shop,
     signed_in,
-    sql_exec,
     sql_scalar,
     tenant_of,
 )
@@ -225,11 +224,6 @@ async def test_bulk_changes_leave_unlisted_fields_untouched(
     tenant = await tenant_of(raw_engine, "a@example.com")
     shop_id = await seed_shop(deps, raw_engine, tenant)
     product = await seed_product(raw_engine, tenant, shop_id, min_price=5, max_price=9, step=7)
-    await sql_exec(
-        raw_engine,
-        "UPDATE product SET auto_raise = true, auto_decrease = true WHERE id = :i",
-        i=product,
-    )
 
     response = await client.patch(
         f"/api/shops/{shop_id}/products",
@@ -238,10 +232,5 @@ async def test_bulk_changes_leave_unlisted_fields_untouched(
 
     assert response.status_code == 200
     item = (await client.get(f"/api/shops/{shop_id}/products/{product}")).json()
-    assert (item["tracked"], item["step"], item["auto_raise"], item["auto_decrease"]) == (
-        True,
-        7,
-        True,
-        True,
-    )
+    assert (item["tracked"], item["step"]) == (True, 7)
     assert (item["min_price"], item["max_price"]) == (5, 9)

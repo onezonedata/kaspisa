@@ -9,11 +9,10 @@ import { parseIntField } from "@/lib/parse";
 import { BusyButton } from "./BusyButton";
 import { ErrorMessage } from "./ErrorMessage";
 import { PasswordConfirm } from "./PasswordConfirm";
+import { useShellShop } from "./shell-shop";
 
 export interface ProductFormInput {
   tracked: boolean;
-  autoDecrease: boolean;
-  autoRaise: boolean;
   minPrice: string;
   maxPrice: string;
   step: string;
@@ -29,8 +28,6 @@ export interface ProductFormErrors {
 function toInput(product: Product): ProductFormInput {
   return {
     tracked: product.tracked,
-    autoDecrease: product.auto_decrease,
-    autoRaise: product.auto_raise,
     minPrice: product.min_price === null ? "" : String(product.min_price),
     maxPrice: product.max_price === null ? "" : String(product.max_price),
     step: String(product.step),
@@ -49,8 +46,6 @@ export function productPatch(
   const errors: ProductFormErrors = {};
 
   if (input.tracked !== original.tracked) patch.tracked = input.tracked;
-  if (input.autoDecrease !== original.auto_decrease) patch.auto_decrease = input.autoDecrease;
-  if (input.autoRaise !== original.auto_raise) patch.auto_raise = input.autoRaise;
 
   const min = parseIntField(input.minPrice, { optional: true });
   const max = parseIntField(input.maxPrice, { optional: true });
@@ -79,6 +74,9 @@ export function ProductSettingsForm({
   product: Product;
   onProduct: (product: Product) => void;
 }) {
+  // Шаг не нужен стратегии «Равняться на конкурента»; магазин неизвестен — поле показываем (ADR 0043).
+  const { shop } = useShellShop();
+  const stepHidden = shop !== null && shop.id === product.shop_id && shop.strategy === "match";
   const [input, setInput] = useState(() => toInput(product));
   const [errors, setErrors] = useState<ProductFormErrors>({});
   const [error, setError] = useState<ApiError | null>(null);
@@ -147,22 +145,6 @@ export function ProductSettingsForm({
         />
         {t.ui.trackedLabel}
       </label>
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={input.autoDecrease}
-          onChange={(e) => set("autoDecrease", e.target.checked)}
-        />
-        {t.ui.autoDecreaseLabel}
-      </label>
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={input.autoRaise}
-          onChange={(e) => set("autoRaise", e.target.checked)}
-        />
-        {t.ui.autoRaiseLabel}
-      </label>
       <label>
         {t.ui.minPriceLabel}
         <input
@@ -180,14 +162,23 @@ export function ProductSettingsForm({
           onChange={(e) => set("maxPrice", e.target.value)}
         />
       </label>
+      <small>{t.ui.maxPriceHint}</small>
       {errors.maxPrice ? <p role="alert">{errors.maxPrice}</p> : null}
       {errors.bounds ? <p role="alert">{errors.bounds}</p> : null}
       {noBounds ? <p>{t.ui.boundsHint}</p> : null}
-      <label>
-        {t.ui.stepLabel}
-        <input inputMode="numeric" value={input.step} onChange={(e) => set("step", e.target.value)} />
-      </label>
-      {errors.step ? <p role="alert">{errors.step}</p> : null}
+      {stepHidden ? null : (
+        <>
+          <label>
+            {t.ui.stepLabel}
+            <input
+              inputMode="numeric"
+              value={input.step}
+              onChange={(e) => set("step", e.target.value)}
+            />
+          </label>
+          {errors.step ? <p role="alert">{errors.step}</p> : null}
+        </>
+      )}
       <ErrorMessage error={error} />
       {saved ? <p role="status">{t.ui.saved}</p> : null}
       <BusyButton type="submit" busy={busy} busyText={t.ui.saving} disabled={!dirty}>

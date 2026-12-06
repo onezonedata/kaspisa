@@ -40,14 +40,13 @@ async def test_defaults(database: Database) -> None:
         assert shop.connection_state == ShopConnectionState.NOT_CONNECTED
         assert shop.connection_version == 0
         assert shop.bot_mode == "off"
-        assert shop.strategy == "be_first"
+        assert shop.strategy == "below"
+        assert shop.min_reached == "next_place"
         assert shop.default_step == 1
-        assert shop.excluded_merchant_ids == []
         shop.default_step = 5
         await scope.commit()
         product = await scope.products.add(shop_id=shop.id, sku="s", master_sku="m", title="t")
-        assert product.auto_decrease is False
-        assert product.auto_raise is False
+        assert product.decision_place is None
         assert product.min_price is None
         assert product.max_price is None
         assert product.step == 5

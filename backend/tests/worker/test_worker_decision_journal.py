@@ -43,19 +43,22 @@ async def _configure(
     *,
     low: int = 600,
     high: int = 800,
-    auto_decrease: bool = True,
-    auto_raise: bool = True,
+    strategy: str | None = None,
+    min_reached: str | None = None,
 ) -> None:
     await execute(
         p.rig,
-        "UPDATE product SET min_price=:lo, max_price=:hi, auto_decrease=:d, auto_raise=:r "
-        "WHERE id=:i",
+        "UPDATE product SET min_price=:lo, max_price=:hi WHERE id=:i",
         lo=low,
         hi=high,
-        d=auto_decrease,
-        r=auto_raise,
         i=p.product_id,
     )
+    for column, value in (("strategy", strategy), ("min_reached", min_reached)):
+        if value is not None:  # настройки магазина: в базе и в уже открытом контексте слайса
+            await execute(
+                p.rig, f"UPDATE shop SET {column}=:v WHERE id=:i", v=value, i=p.shop.shop_id
+            )
+            setattr(p.sctx.shop, column, value)
 
 
 async def _check(p: Prepared, *, after: int = 61) -> Any:
@@ -83,6 +86,12 @@ async def _decision(p: Prepared) -> tuple[Any, ...]:
         i=p.product_id,
     )
     return rows[0]
+
+
+async def _place(p: Prepared) -> int | None:
+    rows = await fetch(p.rig, "SELECT decision_place FROM product WHERE id=:i", i=p.product_id)
+    place: int | None = rows[0][0]
+    return place
 
 
 def _no_write_calls(p: Prepared) -> None:
@@ -114,22 +123,23 @@ async def test_edit_then_new_reason_adds_a_row(
 ) -> None:
     p = await prepare(rig, redis_client, redis_prefix, dry_run=dry_run)
     p.client.price, p.client.competitor_price = 590, 700
-    await _configure(p, auto_raise=False)
+    await _configure(p)
     await _check(p)
     assert await _rows(p) == [("no_change", "out_of_bounds", 590, 590, None, None)]
-    # правка товара через API: границы меняются, решение обнуляется
+    # правка товара через API: границы меняются, решение обнуляется; цена уже равна цели
     await execute(
         rig,
         "UPDATE product SET min_price=500, decision_reason=NULL, decision_target_price=NULL, "
         "decision_write=NULL WHERE id=:i",
         i=p.product_id,
     )
+    p.client.price = 699
     await _check(p)
     assert await _rows(p) == [
         ("no_change", "out_of_bounds", 590, 590, None, None),
-        ("no_change", "raise_disabled", 590, 590, 699, 700),
+        ("no_change", "already_at_target", 699, 699, 699, 700),
     ]
-    assert (await _decision(p))[:3] == ("raise_disabled", 699, None)
+    assert (await _decision(p))[:3] == ("already_at_target", 699, None)
     _no_write_calls(p)
 
 
@@ -138,22 +148,23 @@ async def test_check_after_button_read_adds_no_journal_row(
 ) -> None:
     """Т72 (часть обработчика): «Узнать цены» сбросила решение, строк журнала не добавила."""
     p = await prepare(rig, redis_client, redis_prefix, dry_run=True)
-    p.client.price, p.client.competitor_price = 650, 599
-    await _configure(p, auto_decrease=False)
+    p.client.price, p.client.competitor_price = 699, 700
+    await _configure(p)
     await _check(p)
     rows = await _rows(p)
-    assert rows == [("no_change", "decrease_disabled", 650, 650, 600, 599)]
+    assert rows == [("no_change", "already_at_target", 699, 699, 699, 700)]
     # кнопка: цифры наблюдения записаны, решение сброшено, журнал не тронут
     await execute(
         rig,
-        "UPDATE product SET current_price=650, last_checked_at=:t, decision_reason=NULL, "
-        "decision_target_price=NULL, decision_write=NULL WHERE id=:i",
+        "UPDATE product SET current_price=699, last_checked_at=:t, decision_reason=NULL, "
+        "decision_target_price=NULL, decision_write=NULL, decision_place=NULL WHERE id=:i",
         t=p.clock.now,
         i=p.product_id,
     )
     await _check(p)
     assert await _rows(p) == rows
-    assert (await _decision(p))[:3] == ("decrease_disabled", 600, None)
+    assert (await _decision(p))[:3] == ("already_at_target", 699, None)
+    assert await _place(p) == 1
 
 
 # --- Т46 ---
@@ -163,16 +174,16 @@ async def test_new_competitor_price_adds_a_row_same_numbers_do_not(
     rig: Rig, redis_client: Redis, redis_prefix: str
 ) -> None:
     p = await prepare(rig, redis_client, redis_prefix, dry_run=True)
-    p.client.price, p.client.competitor_price = 650, 599
-    await _configure(p, auto_decrease=False)
+    p.client.price, p.client.competitor_price = 600, 599
+    await _configure(p, min_reached="min_price")
     await _check(p)
-    assert await _rows(p) == [("no_change", "decrease_disabled", 650, 650, 600, 599)]
+    assert await _rows(p) == [("no_change", "at_min_price", 600, 600, 600, 599)]
     p.client.competitor_price = 598
     await _check(p)
     await _check(p)
     assert await _rows(p) == [
-        ("no_change", "decrease_disabled", 650, 650, 600, 599),
-        ("no_change", "decrease_disabled", 650, 650, 600, 598),
+        ("no_change", "at_min_price", 600, 600, 600, 599),
+        ("no_change", "at_min_price", 600, 600, 600, 598),
     ]
 
 
@@ -197,7 +208,7 @@ async def test_at_min_price_after_applied_change_adds_no_row(
 ) -> None:
     p = await prepare(rig, redis_client, redis_prefix, dry_run=True)
     p.client.price, p.client.competitor_price = 600, 599
-    await _configure(p)
+    await _configure(p, min_reached="min_price")
     await _last_change(p, "applied")
     await _check(p)
     assert len(await _rows(p)) == 1
@@ -210,7 +221,7 @@ async def test_at_min_price_after_unsent_change_adds_a_row(
 ) -> None:
     p = await prepare(rig, redis_client, redis_prefix, dry_run=True)
     p.client.price, p.client.competitor_price = 600, 599
-    await _configure(p)
+    await _configure(p, min_reached="min_price")
     await _last_change(p, result)
     await _check(p)
     rows = await _rows(p)
@@ -369,20 +380,20 @@ async def test_parallel_transactions_write_one_no_change_row(
     p = await prepare(rig, redis_client, redis_prefix)
     verdict = Decision(
         new_price=None,
-        reason=Reason.DECREASE_DISABLED,
+        reason=Reason.ALREADY_AT_TARGET,
         target_price=600,
-        competitor=Offer(merchant_id="other", price=599),
+        competitor=Offer(merchant_id="other", price=601),
     )
 
     async def attempt() -> bool:
         async with p.database.tenant(TenantId(p.shop.tenant_id)) as scope:
-            added = await journal_no_change(scope, p.product_id, verdict, 650, "Чужой")
+            added = await journal_no_change(scope, p.product_id, verdict, 600, "Чужой")
             await scope.commit()
             return added
 
     results = await asyncio.gather(attempt(), attempt())
     assert sorted(results) == [False, True]
-    assert await _rows(p) == [("no_change", "decrease_disabled", 650, 650, 600, 599)]
+    assert await _rows(p) == [("no_change", "already_at_target", 600, 600, 600, 601)]
 
 
 # --- Дополнительные граничные случаи дедупликации (мутационная проверка) ---
@@ -392,30 +403,36 @@ async def test_own_price_change_with_same_reason_adds_a_row(
     rig: Rig, redis_client: Redis, redis_prefix: str
 ) -> None:
     p = await prepare(rig, redis_client, redis_prefix, dry_run=True)
-    p.client.price, p.client.competitor_price = 650, 599
-    await _configure(p, auto_decrease=False)
+    p.client.price, p.client.competitor_price = 590, 700
+    await _configure(p)
     await _check(p)
-    p.client.price = 660  # продавец поменял цену в кабинете, причина и цель те же
+    p.client.price = 585  # продавец поменял цену в кабинете, причина и цель те же
     await _check(p)
     assert await _rows(p) == [
-        ("no_change", "decrease_disabled", 650, 650, 600, 599),
-        ("no_change", "decrease_disabled", 660, 660, 600, 599),
+        ("no_change", "out_of_bounds", 590, 590, None, None),
+        ("no_change", "out_of_bounds", 585, 585, None, None),
     ]
 
 
 async def test_new_target_with_same_reason_and_competitor_adds_a_row(
     rig: Rig, redis_client: Redis, redis_prefix: str
 ) -> None:
-    p = await prepare(rig, redis_client, redis_prefix, dry_run=True)
-    p.client.price, p.client.competitor_price = 750, 700
-    await _configure(p, auto_decrease=False)
-    await _check(p)
-    # новый шаг меняет цель (699 -> 698), причина и конкурент те же
-    await execute(rig, "UPDATE product SET step=2 WHERE id=:i", i=p.product_id)
-    await _check(p)
+    p = await prepare(rig, redis_client, redis_prefix)
+    competitor = Offer(merchant_id="other", price=700)
+    tenant = TenantId(p.shop.tenant_id)
+    for target in (699, 698, 698):  # цель меняется при тех же причине, цене и конкуренте
+        verdict = Decision(
+            new_price=None,
+            reason=Reason.ALREADY_AT_TARGET,
+            target_price=target,
+            competitor=competitor,
+        )
+        async with p.database.tenant(tenant) as scope:
+            await journal_no_change(scope, p.product_id, verdict, 699, "Чужой")
+            await scope.commit()
     assert await _rows(p) == [
-        ("no_change", "decrease_disabled", 750, 750, 699, 700),
-        ("no_change", "decrease_disabled", 750, 750, 698, 700),
+        ("no_change", "already_at_target", 699, 699, 699, 700),
+        ("no_change", "already_at_target", 699, 699, 698, 700),
     ]
 
 
@@ -446,17 +463,17 @@ async def test_second_writer_waits_for_first_and_adds_no_duplicate(
     p = await prepare(rig, redis_client, redis_prefix)
     verdict = Decision(
         new_price=None,
-        reason=Reason.DECREASE_DISABLED,
+        reason=Reason.ALREADY_AT_TARGET,
         target_price=600,
-        competitor=Offer(merchant_id="other", price=599),
+        competitor=Offer(merchant_id="other", price=601),
     )
     tenant = TenantId(p.shop.tenant_id)
     async with p.database.tenant(tenant) as first:
-        assert await journal_no_change(first, p.product_id, verdict, 650, "Чужой") is True
+        assert await journal_no_change(first, p.product_id, verdict, 600, "Чужой") is True
 
         async def second() -> bool:
             async with p.database.tenant(tenant) as scope:
-                added = await journal_no_change(scope, p.product_id, verdict, 650, "Чужой")
+                added = await journal_no_change(scope, p.product_id, verdict, 600, "Чужой")
                 await scope.commit()
                 return added
 
@@ -465,7 +482,7 @@ async def test_second_writer_waits_for_first_and_adds_no_duplicate(
         assert not waiting.done()
         await first.commit()
     assert await waiting is False
-    assert await _rows(p) == [("no_change", "decrease_disabled", 650, 650, 600, 599)]
+    assert await _rows(p) == [("no_change", "already_at_target", 600, 600, 600, 601)]
 
 
 # --- правка товара между чтением и записью решения (ADR 0020) ---
@@ -534,8 +551,6 @@ _FIELD_EDITS = {
     "max_price": "max_price=801",
     "step": "step=2",
     "tracked": "tracked=false",
-    "auto_decrease": "auto_decrease=false",
-    "auto_raise": "auto_raise=false",
 }
 
 
@@ -584,7 +599,7 @@ async def test_edit_before_quota_skip_does_not_store_decision(
     assert (await _decision(p))[:3] == (None, None, None)
 
 
-@pytest.mark.parametrize("assignment", ["auto_raise=false", "step=2", "min_price=500"])
+@pytest.mark.parametrize("assignment", ["max_price=900", "step=2", "min_price=500"])
 @pytest.mark.parametrize("outcome", ["sent", "refused", "unknown"])
 async def test_edit_after_send_attempt_keeps_the_outcome_decision(
     outcome: str, assignment: str, rig: Rig, redis_client: Redis, redis_prefix: str
@@ -618,3 +633,40 @@ async def test_product_deleted_during_check_writes_nothing_and_does_not_fail(
     await _check(p)
     assert await _rows(p) == []
     assert await fetch(rig, "SELECT id FROM product WHERE id=:i", i=p.product_id) == []
+
+
+# --- Т56, Т57: новые стратегии, опция и место (ADR 0043) ---
+
+
+async def test_match_with_recommended_option_writes_recommended_price(
+    rig: Rig, redis_client: Redis, redis_prefix: str
+) -> None:
+    """Т56: цена конкурента ниже минимальной, опция «рекомендованная»: ставится 2 000, без места."""
+    p = await prepare(rig, redis_client, redis_prefix, dry_run=False)
+    p.client.price, p.client.competitor_price = 1500, 900
+    await _configure(p, low=1000, high=2000, strategy="match", min_reached="recommended")
+    await _check(p)
+    (row,) = await _rows(p)
+    assert row[1:] == ("min_reached_recommended", 1500, 2000, 2000, 900)
+    assert p.client.methods().count("set_price") == 1
+    assert (await _decision(p))[:3] == ("min_reached_recommended", 2000, "sent")
+    assert await _place(p) is None
+
+
+async def test_next_place_stores_place_and_keeps_it_when_price_is_held(
+    rig: Rig, redis_client: Redis, redis_prefix: str
+) -> None:
+    """Т57: первый конкурент на минимальной пропущен - ставится 1 290 и «2-е место»; место
+    остаётся и тогда, когда цена уже равна цели."""
+    p = await prepare(rig, redis_client, redis_prefix, dry_run=True)
+    p.client.price, p.client.competitor_price = 1500, 1000
+    p.client.extra_offers = {"c2": 1300}
+    await _configure(p, low=1000, high=2000, strategy="below", min_reached="next_place")
+    await execute(rig, "UPDATE product SET step=10 WHERE id=:i", i=p.product_id)
+    await _check(p)
+    assert (await _decision(p))[:3] == ("undercut_first", 1290, "dry_run")
+    assert await _place(p) == 2
+    p.client.price = 1290
+    await _check(p)
+    assert (await _decision(p))[:3] == ("already_at_target", 1290, None)
+    assert await _place(p) == 2

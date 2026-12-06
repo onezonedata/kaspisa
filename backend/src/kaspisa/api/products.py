@@ -412,6 +412,7 @@ def _reset_decision(product: Product, bounds: tuple[int | None, int | None]) -> 
     product.decision_reason = None
     product.decision_target_price = None
     product.decision_write = None
+    product.decision_place = None
 
 
 @router.patch("/{shop_id}/products/{product_id}")

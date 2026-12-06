@@ -1,7 +1,7 @@
-"""Примеры по правилам расчёта цены из требований к продукту (ADR 0020).
+"""Примеры по правилам расчёта цены (ADR 0043, таблица сценариев этапа 27).
 
-Общие настройки: min 600, max 800, шаг 1, автоснижение и автоповышение включены,
-свой магазин `me` в предложениях с текущей ценой, исключений нет.
+Общие настройки: мин 1 000, рек 2 000, шаг 10, текущая цена 1 500, свой магазин `me`
+есть среди предложений. Конкуренты A, B, C… — в порядке Kaspi.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import kaspisa.pricing as pricing
 from kaspisa.pricing import (
     NO_CHANGE_REASONS,
     Decision,
+    MinReached,
     Offer,
     PricingSettings,
     Reason,
@@ -23,292 +24,296 @@ from kaspisa.pricing import (
 )
 
 ME = "me"
+BELOW = Strategy.BELOW
+MATCH = Strategy.MATCH
+NEXT = MinReached.NEXT_PLACE
+MIN = MinReached.MIN_PRICE
+REC = MinReached.RECOMMENDED
 
 
 def settings(**kw: object) -> PricingSettings:
     base: dict[str, object] = {
-        "strategy": Strategy.BE_FIRST,
-        "auto_decrease": True,
-        "auto_raise": True,
-        "shop_auto_raise": True,
-        "min_price": 600,
-        "max_price": 800,
-        "step": 1,
+        "strategy": BELOW,
+        "min_reached": NEXT,
+        "min_price": 1000,
+        "max_price": 2000,
+        "step": 10,
         "own_merchant_id": ME,
-        "excluded_merchant_ids": frozenset[str](),
     }
     base.update(kw)
     return PricingSettings(**base)  # type: ignore[arg-type]
 
 
+def offers(*prices: int, own: bool = True) -> list[Offer]:
+    """Конкуренты A, B, C… по порядку; свой магазин — последним."""
+    result = [Offer(chr(ord("A") + i), p) for i, p in enumerate(prices)]
+    if own:
+        result.append(Offer(ME, 1500))
+    return result
+
+
+def outcome(
+    d: Decision,
+) -> tuple[int | None, Reason, int | None, str | None, bool, int | None]:
+    comp = d.competitor.merchant_id if d.competitor else None
+    return (d.new_price, d.reason, d.target_price, comp, d.capped_at_max, d.place)
+
+
 def run(
-    current: int,
-    prices: list[int],
+    prices: tuple[int, ...],
     *,
+    current: int = 1500,
     own: bool = True,
     unseen: bool = False,
-    **kw: Any,
+    **kw: object,
 ) -> Decision:
-    """Конкуренты A, B, C… по ценам prices плюс свой магазин с текущей ценой."""
-    offers = [Offer("ABCDEFGH"[i], p) for i, p in enumerate(prices)]
-    if own:
-        offers.append(Offer(ME, current))
-    return decide_price(current, offers, settings(**kw), more_offers_unseen=unseen)
+    all_offers = offers(*prices, own=own)
+    return decide_price(current, all_offers, settings(**kw), more_offers_unseen=unseen)
 
 
-def test_t1_be_first_undercuts() -> None:
-    assert run(750, [700]) == Decision(
-        699, Reason.UNDERCUT_FIRST, target_price=699, competitor=Offer("A", 700)
+# --- Защиты ---
+
+
+def test_t1_own_offer_missing() -> None:
+    for strategy in Strategy:
+        d = run((1400,), own=False, strategy=strategy)
+        assert outcome(d) == (None, Reason.OWN_OFFER_MISSING, None, None, False, None)
+
+
+@pytest.mark.parametrize("current", [900, 2100])
+@pytest.mark.parametrize("strategy", list(Strategy))
+def test_t2_out_of_bounds(current: int, strategy: Strategy) -> None:
+    d = run((1400,), current=current, strategy=strategy)
+    assert outcome(d) == (None, Reason.OUT_OF_BOUNDS, None, None, False, None)
+
+
+def test_own_missing_checked_before_out_of_bounds() -> None:
+    d = run((1400,), current=900, own=False)
+    assert d.reason is Reason.OWN_OFFER_MISSING
+
+
+# --- Конкурентов нет ---
+
+
+@pytest.mark.parametrize("strategy", list(Strategy))
+@pytest.mark.parametrize("option", list(MinReached))
+def test_t3_no_competitors_sets_recommended(strategy: Strategy, option: MinReached) -> None:
+    d = run((), strategy=strategy, min_reached=option)
+    assert outcome(d) == (2000, Reason.NO_COMPETITORS_RAISED_TO_MAX, 2000, None, False, None)
+
+
+def test_t4_no_competitors_but_more_unseen() -> None:
+    d = run((), unseen=True)
+    assert outcome(d) == (None, Reason.COMPETITORS_UNSEEN, None, None, False, None)
+
+
+def test_t5_no_competitors_current_is_recommended() -> None:
+    d = run((), current=2000)
+    assert outcome(d) == (None, Reason.ALREADY_AT_TARGET, 2000, None, False, None)
+
+
+# --- «Ниже конкурента» ---
+
+
+def test_t6_below_undercuts_by_step() -> None:
+    assert outcome(run((1400,))) == (1390, Reason.UNDERCUT_FIRST, 1390, "A", False, 1)
+
+
+@pytest.mark.parametrize("option", list(MinReached))
+def test_t7_below_competitor_just_above_min_gets_min(option: MinReached) -> None:
+    # Конкурент 1 005 выше минимальной: опция не срабатывает, ставится минимальная.
+    d = run((1005,), min_reached=option)
+    assert outcome(d) == (1000, Reason.UNDERCUT_FIRST, 1000, "A", False, 1)
+
+
+def test_t8_below_competitor_exactly_at_min_is_skipped() -> None:
+    d = run((1000, 1300))
+    assert outcome(d) == (1290, Reason.UNDERCUT_FIRST, 1290, "B", False, 2)
+
+
+def test_t9_below_skips_several() -> None:
+    d = run((900, 1000, 1300))
+    assert outcome(d) == (1290, Reason.UNDERCUT_FIRST, 1290, "C", False, 3)
+
+
+def test_t10_below_all_reached_min_recommended() -> None:
+    d = run((900, 950))
+    assert outcome(d) == (2000, Reason.ALL_BELOW_MIN_RECOMMENDED, 2000, "A", False, None)
+
+
+def test_t11_below_min_price_option() -> None:
+    d = run((900, 1300), min_reached=MIN)
+    assert outcome(d) == (1000, Reason.DROPPED_TO_MIN, 1000, "A", False, None)
+
+
+def test_t12_below_min_price_option_already_at_min() -> None:
+    d = run((1000,), current=1000, min_reached=MIN)
+    assert outcome(d) == (None, Reason.AT_MIN_PRICE, 1000, "A", False, None)
+
+
+def test_t13_below_recommended_option() -> None:
+    d = run((1000, 1300), min_reached=REC)
+    assert outcome(d) == (2000, Reason.MIN_REACHED_RECOMMENDED, 2000, "A", False, None)
+
+
+# --- «Равняться на конкурента» ---
+
+
+def test_t14_match_equals_competitor() -> None:
+    d = run((1400,), strategy=MATCH)
+    assert outcome(d) == (1400, Reason.MATCHED_FIRST, 1400, "A", False, 1)
+
+
+@pytest.mark.parametrize("option", list(MinReached))
+def test_t15_match_competitor_exactly_at_min_is_matched(option: MinReached) -> None:
+    d = run((1000,), strategy=MATCH, min_reached=option)
+    assert outcome(d) == (1000, Reason.MATCHED_FIRST, 1000, "A", False, 1)
+
+
+def test_t16_match_skips_competitor_below_min() -> None:
+    d = run((900, 1300), strategy=MATCH)
+    assert outcome(d) == (1300, Reason.MATCHED_FIRST, 1300, "B", False, 2)
+
+
+def test_t17_match_all_below_min_by_option() -> None:
+    assert outcome(run((900,), strategy=MATCH, min_reached=NEXT)) == (
+        2000,
+        Reason.ALL_BELOW_MIN_RECOMMENDED,
+        2000,
+        "A",
+        False,
+        None,
+    )
+    assert outcome(run((900,), strategy=MATCH, min_reached=MIN)) == (
+        1000,
+        Reason.DROPPED_TO_MIN,
+        1000,
+        "A",
+        False,
+        None,
+    )
+    assert outcome(run((900,), strategy=MATCH, min_reached=REC)) == (
+        2000,
+        Reason.MIN_REACHED_RECOMMENDED,
+        2000,
+        "A",
+        False,
+        None,
     )
 
 
-def test_t2_be_first_target_below_min_drops_to_min() -> None:
-    assert run(605, [599]) == Decision(
-        600, Reason.DROPPED_TO_MIN, target_price=600, competitor=Offer("A", 599)
+# --- Рекомендованная цена как потолок ---
+
+
+def test_t18_capped_at_recommended() -> None:
+    assert outcome(run((2500,))) == (2000, Reason.UNDERCUT_FIRST, 2000, "A", True, 1)
+    assert outcome(run((2500,), strategy=MATCH)) == (2000, Reason.MATCHED_FIRST, 2000, "A", True, 1)
+    # raw = 2 000 равен рекомендованной: не «ограничено».
+    assert outcome(run((2010,))) == (2000, Reason.UNDERCUT_FIRST, 2000, "A", False, 1)
+
+
+# --- Прочее ---
+
+
+def test_t19_equal_prices() -> None:
+    assert outcome(run((900, 900, 1300))) == (1290, Reason.UNDERCUT_FIRST, 1290, "C", False, 3)
+    assert outcome(run((1300, 1300), strategy=MATCH)) == (
+        1300,
+        Reason.MATCHED_FIRST,
+        1300,
+        "A",
+        False,
+        1,
     )
 
 
-def test_t3_be_first_raw_one_below_min_drops_to_min() -> None:
-    d = run(605, [600])
-    assert (d.new_price, d.reason) == (600, Reason.DROPPED_TO_MIN)
+def test_t20_already_at_target() -> None:
+    d = run((1510,))
+    assert outcome(d) == (None, Reason.ALREADY_AT_TARGET, 1500, "A", False, 1)
 
 
-def test_t4_at_min_price_when_current_is_min() -> None:
-    assert run(600, [599]) == Decision(
-        None, Reason.AT_MIN_PRICE, target_price=600, competitor=Offer("A", 599)
-    )
+@pytest.mark.parametrize("step", [1, 500])
+def test_t21_match_ignores_step(step: int) -> None:
+    d = run((1400,), strategy=MATCH, step=step)
+    assert outcome(d) == (1400, Reason.MATCHED_FIRST, 1400, "A", False, 1)
 
 
-def test_t5_match_first() -> None:
-    d = run(750, [700], strategy=Strategy.MATCH_FIRST)
-    assert (d.new_price, d.reason) == (700, Reason.MATCHED_FIRST)
+def test_t22_raise_without_switches() -> None:
+    d = run((900, 1800), current=1200)
+    assert outcome(d) == (1790, Reason.UNDERCUT_FIRST, 1790, "B", False, 2)
 
 
-def test_t6_match_first_below_min_drops_to_min() -> None:
-    d = run(650, [550], strategy=Strategy.MATCH_FIRST)
-    assert (d.new_price, d.reason, d.target_price) == (600, Reason.DROPPED_TO_MIN, 600)
+def test_t23_all_read_competitors_below_min_even_if_more_unseen() -> None:
+    d = run((900, 950), unseen=True)
+    assert outcome(d) == (2000, Reason.ALL_BELOW_MIN_RECOMMENDED, 2000, "A", False, None)
 
 
-def test_t7_hold_second_step_above_leader() -> None:
-    d = run(750, [700, 760], strategy=Strategy.HOLD_SECOND, step=5)
-    assert (d.new_price, d.reason, d.competitor) == (705, Reason.HELD_SECOND, Offer("A", 700))
+def test_t24_steady_state_keeps_place() -> None:
+    d = run((1000, 1300), current=1290)
+    assert outcome(d) == (None, Reason.ALREADY_AT_TARGET, 1290, "B", False, 2)
 
 
-def test_t8_hold_second_twin_leaders_match_price() -> None:
-    d = run(750, [700, 700, 760], strategy=Strategy.HOLD_SECOND, step=5)
-    assert (d.new_price, d.reason) == (700, Reason.HELD_SECOND)
+def test_t25_tie_with_skipped_competitor_place_ignores_ties() -> None:
+    d = run((1000, 1005))
+    assert outcome(d) == (1000, Reason.UNDERCUT_FIRST, 1000, "B", False, 2)
 
 
-def test_t9_hold_second_stays_below_next_price() -> None:
-    d = run(750, [700, 703], strategy=Strategy.HOLD_SECOND, step=5)
-    assert d.new_price == 702
+def test_t26_invalid_input_raises() -> None:
+    with pytest.raises(ValueError):
+        decide_price(1500, offers(1400), settings(min_price=1000, max_price=999))
+    with pytest.raises(ValueError):
+        decide_price(1500, offers(1400), settings(step=0))
+    with pytest.raises(ValueError):
+        decide_price(0, offers(1400), settings())
+    with pytest.raises(ValueError):
+        decide_price(1500, [Offer("A", 0), Offer(ME, 1500)], settings())
+    with pytest.raises(ValueError):
+        decide_price(1500, offers(1400), settings(min_price=0))
 
 
-def test_t10_hold_second_raw_below_min_but_leader_not_below() -> None:
-    # c0=590 < min: прижатие к min по букве решения 4.
-    d = run(640, [590, 650], strategy=Strategy.HOLD_SECOND, step=5)
-    assert (d.new_price, d.reason) == (600, Reason.DROPPED_TO_MIN)
+# --- Типы ---
 
 
-def test_t11_hold_second_leader_below_min_sets_min() -> None:
-    d = run(640, [598, 650], strategy=Strategy.HOLD_SECOND, step=5)
-    assert d == Decision(600, Reason.DROPPED_TO_MIN, target_price=600, competitor=Offer("A", 598))
-
-
-def test_t12_hold_second_twins_below_min() -> None:
-    d = run(640, [590, 590], strategy=Strategy.HOLD_SECOND, step=5)
-    assert (d.new_price, d.reason) == (600, Reason.DROPPED_TO_MIN)
-
-
-def test_t13_match_first_capped_at_max() -> None:
-    d = run(700, [900], strategy=Strategy.MATCH_FIRST)
-    assert (d.new_price, d.reason, d.capped_at_max) == (800, Reason.MATCHED_FIRST, True)
-    assert d.target_price == 800
-
-
-def test_t14_no_competitors_raised_to_max() -> None:
-    assert run(700, []) == Decision(
-        800, Reason.NO_COMPETITORS_RAISED_TO_MAX, target_price=800, competitor=None
-    )
-
-
-def test_t15_decrease_disabled() -> None:
-    d = run(750, [700], auto_decrease=False)
-    assert (d.new_price, d.reason, d.target_price) == (None, Reason.DECREASE_DISABLED, 699)
-
-
-def test_t16_decrease_disabled_target_floored_to_min() -> None:
-    d = run(650, [599], auto_decrease=False)
-    assert (d.new_price, d.reason, d.target_price) == (None, Reason.DECREASE_DISABLED, 600)
-
-
-def test_t17_raise_disabled_product() -> None:
-    d = run(650, [700], strategy=Strategy.MATCH_FIRST, auto_raise=False)
-    assert (d.new_price, d.reason, d.target_price) == (None, Reason.RAISE_DISABLED, 700)
-
-
-def test_t18_raise_disabled_shop() -> None:
-    d = run(650, [700], strategy=Strategy.MATCH_FIRST, shop_auto_raise=False)
-    assert (d.new_price, d.reason, d.target_price) == (None, Reason.RAISE_DISABLED, 700)
-
-
-def test_t19_current_below_min_is_out_of_bounds() -> None:
-    assert run(590, [700], strategy=Strategy.MATCH_FIRST) == Decision(None, Reason.OUT_OF_BOUNDS)
-
-
-def test_t20_current_above_max_is_out_of_bounds() -> None:
-    assert run(850, [700], strategy=Strategy.MATCH_FIRST) == Decision(None, Reason.OUT_OF_BOUNDS)
-
-
-def test_t21_out_of_bounds_beats_competitors_unseen() -> None:
-    offers = [Offer(ME, 590), Offer("X", 700)]
-    s = settings(excluded_merchant_ids=frozenset({"X"}))
-    d = decide_price(590, offers, s, more_offers_unseen=True)
-    assert d == Decision(None, Reason.OUT_OF_BOUNDS)
-
-
-def test_t22_own_offer_missing_beats_out_of_bounds() -> None:
-    d = run(590, [700], own=False)
-    assert d == Decision(None, Reason.OWN_OFFER_MISSING)
-
-
-def test_t23_competitors_unseen() -> None:
-    offers = [Offer(ME, 700), Offer("X", 650)]
-    s = settings(excluded_merchant_ids=frozenset({"X"}))
-    d = decide_price(700, offers, s, more_offers_unseen=True)
-    assert d == Decision(None, Reason.COMPETITORS_UNSEEN)
-
-
-def test_t24_no_competitors_raise_off() -> None:
-    assert run(700, [], auto_raise=False) == Decision(None, Reason.NO_COMPETITORS_RAISE_OFF)
-
-
-def test_t25_already_at_target() -> None:
-    assert run(700, [700], strategy=Strategy.MATCH_FIRST) == Decision(
-        None, Reason.ALREADY_AT_TARGET, target_price=700, competitor=Offer("A", 700)
-    )
-
-
-def test_t26_closed_lists_and_removed_fields() -> None:
-    assert (
-        frozenset(
-            {
-                Reason.OWN_OFFER_MISSING,
-                Reason.OUT_OF_BOUNDS,
-                Reason.COMPETITORS_UNSEEN,
-                Reason.NO_COMPETITORS_RAISE_OFF,
-                Reason.AT_MIN_PRICE,
-                Reason.ALREADY_AT_TARGET,
-                Reason.RAISE_DISABLED,
-                Reason.DECREASE_DISABLED,
-                Reason.BOUNDS_MISSING,
-            }
-        )
-        == NO_CHANGE_REASONS
-    )
-    assert len(NO_CHANGE_REASONS) == 9
-    assert Reason.BOUNDS_MISSING.value == "bounds_missing"
-    values = {r.value for r in Reason}
-    assert not values & {
-        "returned_to_min",
-        "returned_to_max",
-        "below_min_do_nothing",
-        "all_competitors_below_min",
+def test_no_change_reasons_closed_list() -> None:
+    expected = {
+        Reason.OWN_OFFER_MISSING,
+        Reason.OUT_OF_BOUNDS,
+        Reason.COMPETITORS_UNSEEN,
+        Reason.AT_MIN_PRICE,
+        Reason.ALREADY_AT_TARGET,
+        Reason.BOUNDS_MISSING,
     }
-    assert len(values) == 14
-    assert not hasattr(pricing, "BelowMinBehavior")
-    assert "below_min" not in {f.name for f in dataclasses.fields(PricingSettings)}
-    decision_fields = {f.name for f in dataclasses.fields(Decision)}
-    assert not decision_fields & {"blocked_by", "skipped_competitors"}
+    assert expected == NO_CHANGE_REASONS
 
 
-def test_t27_invalid_input_raises() -> None:
-    with pytest.raises(ValueError):
-        run(700, [], min_price=0)
-    with pytest.raises(ValueError):
-        run(700, [], min_price=900, max_price=800)
-    with pytest.raises(ValueError):
-        run(700, [], step=0)
-    with pytest.raises(ValueError):
-        decide_price(0, [Offer(ME, 700)], settings())
-    with pytest.raises(ValueError):
-        decide_price(700, [Offer(ME, 700), Offer("A", 0)], settings())
+def test_removed_reasons_and_strategies_are_gone() -> None:
+    names = {r.name for r in Reason}
+    for gone in ("HELD_SECOND", "NO_COMPETITORS_RAISE_OFF", "RAISE_DISABLED", "DECREASE_DISABLED"):
+        assert gone not in names
+    assert {s.value for s in Strategy} == {"below", "match"}
+    assert {m.value for m in MinReached} == {"next_place", "min_price", "recommended"}
 
 
-def test_t64_hold_second_leader_at_min_is_not_floored() -> None:
-    d = run(640, [600, 650], strategy=Strategy.HOLD_SECOND, step=5)
-    assert (d.new_price, d.reason, d.target_price) == (605, Reason.HELD_SECOND, 605)
+def test_settings_have_no_switches() -> None:
+    fields = {f.name for f in dataclasses.fields(PricingSettings)}
+    assert fields == {
+        "strategy",
+        "min_reached",
+        "min_price",
+        "max_price",
+        "step",
+        "own_merchant_id",
+    }
 
 
-# --- Граничные случаи и защитные ветки ---
+def test_decision_is_frozen_with_defaults() -> None:
+    d = Decision(None, Reason.OWN_OFFER_MISSING)
+    assert (d.target_price, d.competitor, d.capped_at_max, d.place) == (None, None, False, None)
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        d.new_price = 1  # type: ignore[misc]
 
 
-def test_current_at_bounds_is_in_bounds() -> None:
-    assert run(600, [700], strategy=Strategy.MATCH_FIRST).reason is not Reason.OUT_OF_BOUNDS
-    assert run(800, [700], strategy=Strategy.MATCH_FIRST).reason is not Reason.OUT_OF_BOUNDS
-
-
-def test_be_first_target_exactly_min_is_not_floored() -> None:
-    d = run(650, [601])
-    assert (d.new_price, d.reason) == (600, Reason.UNDERCUT_FIRST)
-
-
-def test_target_exactly_max_is_not_capped() -> None:
-    d = run(700, [800], strategy=Strategy.MATCH_FIRST)
-    assert (d.new_price, d.capped_at_max) == (800, False)
-
-
-def test_hold_second_capped_at_max() -> None:
-    d = run(700, [795, 900], strategy=Strategy.HOLD_SECOND, step=20)
-    assert (d.new_price, d.reason, d.capped_at_max) == (800, Reason.HELD_SECOND, True)
-
-
-def test_at_min_price_not_used_for_plain_equality() -> None:
-    # Цель равна текущей без прижатия к min: already_at_target.
-    d = run(650, [651])
-    assert d.reason is Reason.ALREADY_AT_TARGET
-
-
-def test_min_equals_max_current_at_bound() -> None:
-    d = run(700, [650], min_price=700, max_price=700)
-    assert (d.new_price, d.reason, d.target_price) == (None, Reason.AT_MIN_PRICE, 700)
-
-
-def test_floored_decrease_disabled_keeps_decrease_reason() -> None:
-    d = run(650, [550], strategy=Strategy.MATCH_FIRST, auto_decrease=False)
-    assert (d.new_price, d.reason, d.target_price) == (None, Reason.DECREASE_DISABLED, 600)
-
-
-def test_no_competitors_raise_disabled_has_no_target() -> None:
-    d = run(700, [], shop_auto_raise=False)
-    assert (d.target_price, d.competitor) == (None, None)
-
-
-def test_excluded_competitor_is_ignored() -> None:
-    d = run(750, [700, 710], excluded_merchant_ids=frozenset({"A"}))
-    assert d.competitor == Offer("B", 710)
-    assert d.new_price == 709
-
-
-def test_competitor_first_of_equals_keeps_kaspi_order() -> None:
-    offers = [Offer("Z", 700), Offer("A", 700), Offer(ME, 750)]
-    d = decide_price(750, offers, settings())
-    assert d.competitor == Offer("Z", 700)
-
-
-def test_hold_second_single_competitor_is_one_step_above() -> None:
-    d = run(750, [700], strategy=Strategy.HOLD_SECOND, step=5)
-    assert (d.new_price, d.reason, d.target_price) == (705, Reason.HELD_SECOND, 705)
-
-
-@pytest.mark.parametrize(("next_price", "expected"), [(701, 701), (702, 701), (704, 703)])
-def test_hold_second_is_strictly_above_leader_when_gap_is_tiny(
-    next_price: int, expected: int
-) -> None:
-    # Следующая цена вплотную к первой: цена не опускается до цены лидера.
-    d = run(750, [700, next_price], strategy=Strategy.HOLD_SECOND, step=5)
-    assert d.new_price == expected
-
-
-def test_unseen_with_competitors_changes_nothing() -> None:
-    assert run(750, [700], unseen=True) == run(750, [700])
+def test_package_exports() -> None:
+    exported: Any = pricing
+    for name in ("MinReached", "Strategy", "Decision", "decide_price"):
+        assert hasattr(exported, name)

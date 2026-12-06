@@ -67,12 +67,12 @@ async def test_setting_assignment_is_saved(database: Database, two_tenants: TwoT
     async with database.tenant(a.tenant_id) as scope:
         shop = await scope.shops.get(a.shop_id)
         assert shop is not None
-        shop.strategy = Strategy.MATCH_FIRST.value
+        shop.strategy = Strategy.MATCH.value
         await scope.commit()
     async with database.tenant(a.tenant_id) as scope:
         shop = await scope.shops.get(a.shop_id)
         assert shop is not None
-        assert shop.strategy == "match_first"
+        assert shop.strategy == "match"
 
 
 async def test_shops_need_no_key_for_users_only(database: Database) -> None:

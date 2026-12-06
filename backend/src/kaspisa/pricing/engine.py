@@ -6,6 +6,7 @@ from collections.abc import Sequence
 
 from kaspisa.pricing.types import (
     Decision,
+    MinReached,
     Offer,
     PricingSettings,
     Reason,
@@ -27,21 +28,11 @@ def _validate(current_price: int, offers: Sequence[Offer], s: PricingSettings) -
         raise ValueError("цена предложения должна быть не меньше 1")
 
 
-def _strategy_target(competitors: Sequence[Offer], s: PricingSettings) -> tuple[int, Reason]:
-    """Цель стратегии без учёта границ; competitors отсортирован по цене и не пуст."""
-    c0 = competitors[0].price
-    if s.strategy is Strategy.BE_FIRST:
-        return c0 - s.step, Reason.UNDERCUT_FIRST
-    if s.strategy is Strategy.MATCH_FIRST:
-        return c0, Reason.MATCHED_FIRST
-    # HOLD_SECOND: несколько конкурентов с самой низкой ценой — цена как у них, шаг не применяется.
-    if sum(1 for o in competitors if o.price == c0) >= 2:
-        return c0, Reason.HELD_SECOND
-    # Один лидер: строго выше c0, ниже следующей цены, если между ними есть место.
-    higher = [o.price for o in competitors if o.price > c0]
-    if not higher:
-        return c0 + s.step, Reason.HELD_SECOND
-    return max(c0 + 1, min(c0 + s.step, higher[0] - 1)), Reason.HELD_SECOND
+def _min_reached(price: int, s: PricingSettings) -> bool:
+    """Цена конкурента достигла минимальной: BELOW — не выше минимальной, MATCH — ниже."""
+    if s.strategy is Strategy.BELOW:
+        return price <= s.min_price
+    return price < s.min_price
 
 
 def decide_price(
@@ -54,8 +45,8 @@ def decide_price(
     """Возвращает новую цену или «не менять» с причиной из NO_CHANGE_REASONS.
 
     Порядок: свой магазин в списке (иначе OWN_OFFER_MISSING, ADR 0004); текущая цена
-    в границах (иначе OUT_OF_BOUNDS, правило 9: бот цену вне границ не трогает);
-    конкуренты и цель стратегии; прижатие цели к [min, max]; выключатели; равенство.
+    в границах (иначе OUT_OF_BOUNDS: бот цену вне границ не трогает); конкуренты по цене;
+    цель стратегии и опции «при достижении минимальной»; прижатие цели к max_price; равенство.
 
     more_offers_unseen: в карточке есть продавцы за прочитанными страницами (ADR 0016).
     Если тогда среди прочитанных нет ни одного конкурента, правило 1 не применяется:
@@ -71,50 +62,47 @@ def decide_price(
 
     # Устойчивая сортировка: при равных ценах остаётся порядок Kaspi.
     competitors = sorted(
-        (
-            o
-            for o in offers
-            if o.merchant_id != s.own_merchant_id and o.merchant_id not in s.excluded_merchant_ids
-        ),
+        (o for o in offers if o.merchant_id != s.own_merchant_id),
         key=lambda o: o.price,
     )
-    can_raise = s.auto_raise and s.shop_auto_raise
 
     competitor: Offer | None = None
-    floored = False
-    capped = False
+    place: int | None = None
 
     if not competitors:
         if more_offers_unseen:
             return Decision(None, Reason.COMPETITORS_UNSEEN)
-        if not can_raise:
-            return Decision(None, Reason.NO_COMPETITORS_RAISE_OFF)
-        target = s.max_price
+        raw = s.max_price
         reason = Reason.NO_COMPETITORS_RAISED_TO_MAX
     else:
-        competitor = competitors[0]
-        raw, reason = _strategy_target(competitors, s)
-        # «Держать второе»: самый дешёвый ниже минимальной — цель равна минимальной (решение 4).
-        below_min = raw < s.min_price or (
-            s.strategy is Strategy.HOLD_SECOND and competitor.price < s.min_price
-        )
-        if below_min:
-            target = s.min_price
-            reason = Reason.DROPPED_TO_MIN
-            floored = True
-        elif raw > s.max_price:
-            target = s.max_price
-            capped = True
-        else:
-            target = raw
+        cheapest = competitors[0]
+        k = 0
+        while True:
+            c = competitors[k]
+            if not _min_reached(c.price, s):
+                competitor, place = c, k + 1
+                if s.strategy is Strategy.BELOW:
+                    raw, reason = max(c.price - s.step, s.min_price), Reason.UNDERCUT_FIRST
+                else:
+                    raw, reason = c.price, Reason.MATCHED_FIRST
+                break
+            competitor = cheapest
+            if s.min_reached is MinReached.MIN_PRICE:
+                raw, reason = s.min_price, Reason.DROPPED_TO_MIN
+                break
+            if s.min_reached is MinReached.RECOMMENDED:
+                raw, reason = s.max_price, Reason.MIN_REACHED_RECOMMENDED
+                break
+            k += 1
+            if k == len(competitors):
+                raw, reason = s.max_price, Reason.ALL_BELOW_MIN_RECOMMENDED
+                break
 
-    def no_change(why: Reason) -> Decision:
-        return Decision(None, why, target, competitor, capped)
+    capped = raw > s.max_price
+    target = min(raw, s.max_price)
 
     if target == current_price:
-        return no_change(Reason.AT_MIN_PRICE if floored else Reason.ALREADY_AT_TARGET)
-    if target > current_price and not can_raise:
-        return no_change(Reason.RAISE_DISABLED)
-    if target < current_price and not s.auto_decrease:
-        return no_change(Reason.DECREASE_DISABLED)
-    return Decision(target, reason, target, competitor, capped)
+        if reason is Reason.DROPPED_TO_MIN:
+            return Decision(None, Reason.AT_MIN_PRICE, target, competitor, capped)
+        return Decision(None, Reason.ALREADY_AT_TARGET, target, competitor, capped, place)
+    return Decision(target, reason, target, competitor, capped, place)

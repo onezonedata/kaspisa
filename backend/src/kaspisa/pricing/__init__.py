@@ -4,6 +4,7 @@ from kaspisa.pricing.engine import decide_price
 from kaspisa.pricing.types import (
     NO_CHANGE_REASONS,
     Decision,
+    MinReached,
     Offer,
     PricingSettings,
     Reason,
@@ -13,6 +14,7 @@ from kaspisa.pricing.types import (
 __all__ = [
     "NO_CHANGE_REASONS",
     "Decision",
+    "MinReached",
     "Offer",
     "PricingSettings",
     "Reason",

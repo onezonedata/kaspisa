@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from kaspisa.kaspi.models import Offer, OffersPage
-from kaspisa.pricing import PricingSettings, Reason, Strategy, decide_price
+from kaspisa.pricing import MinReached, PricingSettings, Reason, Strategy, decide_price
 from kaspisa.worker.observation import more_offers_unseen, observe, to_pricing_offers
 
 FIXTURES = Path(__file__).resolve().parents[3] / "docs" / "fixtures" / "kaspi"
@@ -84,10 +84,8 @@ def test_preorder_seller_is_a_competitor() -> None:
     """Продавец с предзаказом - обычный конкурент (решение пользователя 2026-11-17)."""
     offers = [_offer("pre", 900, preorder=7), _offer("own", 1000)]
     settings = PricingSettings(
-        strategy=Strategy.BE_FIRST,
-        auto_decrease=True,
-        auto_raise=True,
-        shop_auto_raise=True,
+        strategy=Strategy.BELOW,
+        min_reached=MinReached.NEXT_PLACE,
         min_price=500,
         max_price=2000,
         step=1,
@@ -104,20 +102,19 @@ def test_empty_page_with_total_has_no_position() -> None:
     assert (result.position, result.position_over, result.competitors_count) == (None, None, 30)
 
 
-def test_cheapest_competitor_skips_own_and_excluded() -> None:
-    """ADR 0030: самый дешёвый конкурент - без своего магазина и исключённых, первый по порядку."""
+def test_cheapest_competitor_skips_own() -> None:
+    """ADR 0030, 0043: самый дешёвый конкурент - без своего магазина, первый по порядку."""
     from kaspisa.worker.observation import cheapest_competitor
 
     offers = [
         _offer("own", 50),
-        _offer("excluded", 60),
+        _offer("x", 60),
         _offer("a", 90),
         _offer("b", 90),
         _offer("c", 120),
     ]
-    found = cheapest_competitor(offers, "own", frozenset({"excluded"}))
+    found = cheapest_competitor(offers, "own")
     assert found is not None
-    assert (found.merchant_id, found.price) == ("a", 90)
-    assert cheapest_competitor([_offer("own", 50)], "own", frozenset()) is None
-    assert cheapest_competitor([_offer("x", 5)], "own", frozenset({"x"})) is None
-    assert cheapest_competitor([], "own", frozenset()) is None
+    assert (found.merchant_id, found.price) == ("x", 60)
+    assert cheapest_competitor([_offer("own", 50)], "own") is None
+    assert cheapest_competitor([], "own") is None

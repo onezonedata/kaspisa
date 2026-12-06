@@ -293,14 +293,13 @@ async def test_bulk_enable_in_live_needs_password(deps: ApiDeps, raw_engine: Asy
     ids = [await _product(raw_engine, tenant, shop, tracked=False) for _ in range(2)]
     url = f"/api/shops/{shop}/products"
 
-    for changes in ({"tracked": True}, {"auto_decrease": True}):
-        refused = await client.patch(url, json={"product_ids": ids, "changes": changes})
-        assert refused.status_code == 403, changes
-        assert refused.json()["code"] == "password_required"
+    refused = await client.patch(url, json={"product_ids": ids, "changes": {"tracked": True}})
+    assert refused.status_code == 403
+    assert refused.json()["code"] == "password_required"
     for product in ids:
         row = await _row(raw_engine, product)
         assert (row["tracked"], row["step"]) == (False, 1)
-    safe: list[dict[str, Any]] = [{"tracked": False, "step": 5}, {"auto_raise": True}]
+    safe: list[dict[str, Any]] = [{"tracked": False, "step": 5}, {"step": 6}]
     for safe_changes in safe:
         allowed = await client.patch(url, json={"product_ids": ids, "changes": safe_changes})
         assert allowed.status_code == 200, safe_changes
@@ -319,7 +318,7 @@ async def test_bulk_enable_outside_live_needs_no_password(
         product = await _product(raw_engine, tenant, shop, tracked=False)
         response = await client.patch(
             f"/api/shops/{shop}/products",
-            json={"product_ids": [product], "changes": {"tracked": True, "auto_decrease": True}},
+            json={"product_ids": [product], "changes": {"tracked": True}},
         )
         assert response.status_code == 200, mode
 

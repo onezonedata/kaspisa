@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from kaspisa.kaspi.models import Offer as KaspiOffer
@@ -27,7 +27,7 @@ class Observation:
 
 
 def position_of(offers: Sequence[KaspiOffer], own_merchant_id: str, own_price: int) -> int:
-    """1 + число чужих предложений строго дешевле своей цены (в том числе исключённых)."""
+    """1 + число чужих предложений строго дешевле своей цены."""
     return 1 + sum(1 for o in offers if o.merchant_id != own_merchant_id and o.price < own_price)
 
 
@@ -48,10 +48,7 @@ def observe(
     own_price: int,
 ) -> Observation:
     """Позиция, «N+», число конкурентов из `total` (без своего магазина, если он в выдаче)
-    и цена первого места.
-
-    Исключённые продавцы учитываются в позиции и в числе конкурентов: `total` не говорит,
-    сколько их на непрочитанных страницах (вопрос пользователю, ADR 0016).
+    и цена первого места (ADR 0016).
     """
     offers = page.offers
     own_found = any(o.merchant_id == own_merchant_id for o in offers)
@@ -69,16 +66,12 @@ def observe(
     )
 
 
-def cheapest_competitor(
-    offers: Sequence[KaspiOffer], own_merchant_id: str, excluded: Collection[str]
-) -> KaspiOffer | None:
-    """Самый дешёвый конкурент: без своего магазина и исключённых, первый по порядку Kaspi.
+def cheapest_competitor(offers: Sequence[KaspiOffer], own_merchant_id: str) -> KaspiOffer | None:
+    """Самый дешёвый конкурент: без своего магазина, первый по порядку Kaspi.
 
-    Определение конкурента то же, что у движка цен (ADR 0030).
+    Определение конкурента то же, что у движка цен (ADR 0030, 0043).
     """
-    candidates = [
-        o for o in offers if o.merchant_id != own_merchant_id and o.merchant_id not in excluded
-    ]
+    candidates = [o for o in offers if o.merchant_id != own_merchant_id]
     if not candidates:
         return None
     return min(candidates, key=lambda o: o.price)  # min берёт первый из равных

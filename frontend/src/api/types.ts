@@ -14,6 +14,7 @@ export type ShopSettingsIn = S["ShopSettingsIn"];
 export type ProductSettingsIn = S["ProductSettingsIn"];
 export type BulkChanges = S["BulkChanges"];
 export type Strategy = S["Strategy"];
+export type MinReached = S["MinReached"];
 export type BotMode = S["BotMode"];
 export type OwnerEvent = S["OwnerEventOut"];
 export type OwnerEventKind = S["OwnerEventKind"];

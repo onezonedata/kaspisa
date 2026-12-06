@@ -1,6 +1,13 @@
 // Словарь интерфейса: тип Messages, выбор языка и функции текста кодов.
 import type { ApiError } from "@/api/client";
-import type { BotMode, ConnectResult, OwnerEventKind, Strategy, SyncResult } from "@/api/types";
+import type {
+  BotMode,
+  ConnectResult,
+  MinReached,
+  OwnerEventKind,
+  Strategy,
+  SyncResult,
+} from "@/api/types";
 import type { ParseResult } from "@/lib/parse";
 import { ru } from "./ru";
 
@@ -22,7 +29,7 @@ type ErrorCode =
 type FieldPath =
   | "body.email" | "body.password" | "body.new_password" | "body.token" | "body.login"
   | "body.code" | "body.city_id" | "body.min_price" | "body.max_price" | "body.step"
-  | "body.default_step" | "body.excluded_merchant_ids" | "body.chat_id";
+  | "body.default_step" | "body.chat_id";
 
 type ConnectionState = "not_connected" | "awaiting_code" | "connected" | "reauth_required";
 
@@ -45,7 +52,8 @@ type ReasonCode =
   | "no_competitors_raised_to_max" | "all_competitors_below_min" | "returned_to_min"
   | "returned_to_max" | "own_offer_missing" | "no_competitors_raise_off" | "already_at_target"
   | "raise_disabled" | "decrease_disabled" | "below_min_do_nothing" | "competitors_unseen"
-  | "out_of_bounds" | "at_min_price" | "bounds_missing";
+  | "out_of_bounds" | "at_min_price" | "bounds_missing"
+  | "min_reached_recommended" | "all_below_min_recommended";
 
 /** Итог записи цены для решения «менять» (`decision_write`). */
 type WriteCode =
@@ -123,10 +131,17 @@ export interface UiMessages {
   cityDefaulted: string;
   cityInvalid: string;
   cityRequired: string;
-  excludedLabel: string;
-  excludedTooMany: string;
+  strategyBelowHint: string;
+  strategyMatchHint: string;
+  minReachedLabel: string;
+  minReachedHint: string;
+  minReachedNextPlaceHint: string;
+  minReachedMinPriceHint: string;
+  minReachedRecommendedHint: string;
+  placeFirst: string;
+  placeAfterOne: string;
+  placeAfterMany: string;
   defaultStepLabel: string;
-  autoRaiseLabel: string;
   botModeLabel: string;
   botModeStatus: string;
   liveConfirm: string;
@@ -199,8 +214,6 @@ export interface UiMessages {
   colMin: string;
   colMax: string;
   colStep: string;
-  colDecrease: string;
-  colRaise: string;
   colPrice: string;
   colPosition: string;
   colCompetitors: string;
@@ -222,19 +235,15 @@ export interface UiMessages {
   bulkSelected: string;
   bulkTrackOn: string;
   bulkTrackOff: string;
-  bulkDecreaseOn: string;
-  bulkDecreaseOff: string;
-  bulkRaiseOn: string;
-  bulkRaiseOff: string;
   bulkStepLabel: string;
   bulkStepApply: string;
   bulkDone: string;
   bulkNotFound: string;
   productSettingsTitle: string;
   trackedLabel: string;
-  autoDecreaseLabel: string;
   minPriceLabel: string;
   maxPriceLabel: string;
+  maxPriceHint: string;
   stepLabel: string;
   boundsHint: string;
   productState: string;
@@ -347,6 +356,7 @@ export interface Messages {
   reason: Keys<ReasonCode>;
   pendingStatus: Keys<"sending" | "receipt" | "unknown" | "confirmed" | "expired">;
   strategy: Record<Strategy, string>;
+  minReached: Record<MinReached, string>;
   skipReason: Keys<SkipReasonCode | "codeText">;
   ui: UiMessages;
 }

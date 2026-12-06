@@ -100,9 +100,8 @@ async def test_old_stock_counted_refusal_is_cleared(
     if case == "changed_row":
         p.client.stock_count = 7  # строка списка изменилась: отпечаток другой
     if case == "engine_keeps_price":
-        # конкурент дороже, повышение выключено: движок цену не меняет
-        p.client.competitor_price = 120
-        await execute(rig, "UPDATE product SET auto_raise=false WHERE id=:i", i=p.product_id)
+        # конкурент на шаг дороже своей цены (100): цель равна текущей, движок цену не меняет
+        p.client.competitor_price = 101
     calls = len(p.client.calls)
     await _slice_at(p, 61)
     methods = [method for method, _ in p.client.calls[calls:]]

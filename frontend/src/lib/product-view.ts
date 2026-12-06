@@ -23,6 +23,17 @@ export function trackedPosition(product: Product): string {
 }
 
 /**
+ * Место, за которое борется бот (ADR 0043). Нет места (старые решения, исходы без места) — null.
+ * Причина не нужна: место задаёт бэкенд.
+ */
+export function placeText(place: number | null): string | null {
+  if (place === null) return null;
+  if (place <= 1) return t.ui.placeFirst;
+  if (place === 2) return t.ui.placeAfterOne;
+  return fill(t.ui.placeAfterMany, { k: place, last: place - 1 });
+}
+
+/**
  * Состояние проверки отслеживаемого товара: нет границ, пропуск, последнее решение бота
  * или «ожидает проверки». Не отслеживается — null.
  */
@@ -33,7 +44,9 @@ export function checkNotice(product: Product): string | null {
   // Без границ допустима только причина «границы не заданы»; остальные решения устарели.
   if (unbounded && product.decision_reason !== "bounds_missing") return t.ui.noBounds;
   if (product.decision_reason === null) return t.ui.awaitingCheck;
-  const reason = codeText(t.reason, product.decision_reason);
+  const place = placeText(product.decision_place);
+  const reasonText = codeText(t.reason, product.decision_reason);
+  const reason = place === null ? reasonText : `${reasonText}, ${place}`;
   const target = product.decision_target_price;
   if (product.decision_write === null) {
     const text = fill(t.ui.decisionNoChange, { reason });

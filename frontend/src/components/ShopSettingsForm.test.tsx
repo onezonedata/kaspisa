@@ -35,7 +35,8 @@ const pickMode = (mode: BotMode) => fireEvent.click(screen.getByLabelText(t.botM
 describe("ShopSettingsForm: режим бота (Т27)", () => {
   it("три режима видны, отмечен текущий", () => {
     render(<Harness initial={makeShop({ bot_mode: "dry_run", city_id: "750000000" })} />);
-    expect(screen.getAllByRole("radio")).toHaveLength(3);
+    // Три режима бота и три варианта опции «при достижении минимальной цены».
+    expect(screen.getAllByRole("radio")).toHaveLength(6);
     for (const mode of ["off", "dry_run", "live"] as const) {
       expect(screen.getByLabelText(t.botMode[mode])).toBeInTheDocument();
     }
@@ -46,10 +47,9 @@ describe("ShopSettingsForm: режим бота (Т27)", () => {
     const shop = makeShop({ bot_mode: "dry_run", city_id: "750000000" });
     const input = (botMode: BotMode) => ({
       strategy: shop.strategy,
+      minReached: shop.min_reached,
       cityId: "750000000",
-      excluded: "",
       defaultStep: String(shop.default_step),
-      autoRaise: shop.auto_raise_enabled,
       botMode,
     });
     expect(shopPatch(shop, input("dry_run")).patch).toEqual({});
@@ -133,18 +133,18 @@ describe("ShopSettingsForm: частичный PATCH (Т25)", () => {
 
   it("изменена только стратегия — тело ровно из одного поля; ответ заменяет исходный", async () => {
     fetchMock.mockResolvedValue(
-      jsonResponse(200, makeShop({ city_id: "750000000", strategy: "hold_second" })),
+      jsonResponse(200, makeShop({ city_id: "750000000", strategy: "match" })),
     );
     render(<Harness initial={makeShop({ city_id: "750000000" })} />);
-    change(t.ui.strategyLabel, "hold_second");
+    change(t.ui.strategyLabel, "match");
     expect(save()).toBeEnabled();
     fireEvent.click(save());
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(fetchMock.mock.calls[0][0]).toBe(`/api/shops/${makeShop().id}/settings`);
     expect((fetchMock.mock.calls[0][1] as RequestInit).method).toBe("PATCH");
-    expect(sentBody(fetchMock)).toEqual({ strategy: "hold_second" });
+    expect(sentBody(fetchMock)).toEqual({ strategy: "match" });
     await vi.waitFor(() => expect(save()).toBeDisabled());
-    expect(screen.getByLabelText(t.ui.strategyLabel)).toHaveValue("hold_second");
+    expect(screen.getByLabelText(t.ui.strategyLabel)).toHaveValue("match");
   });
 
   it("очищенный город — city_id null", async () => {
@@ -156,39 +156,113 @@ describe("ShopSettingsForm: частичный PATCH (Т25)", () => {
     expect(sentBody(fetchMock)).toEqual({ city_id: null });
   });
 
-  it("исключённые магазины — по строкам, пустые и пробелы отбрасываются", async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, makeShop({ city_id: "750000000" })));
+  it("изменена только опция — тело ровно из одного поля min_reached", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(200, makeShop({ city_id: "750000000", min_reached: "min_price" })),
+    );
     render(<Harness initial={makeShop({ city_id: "750000000" })} />);
-    change(t.ui.excludedLabel, " 111 \n\n222\n");
+    fireEvent.click(screen.getByLabelText(t.minReached.min_price));
     fireEvent.click(save());
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    expect(sentBody(fetchMock)).toEqual({ excluded_merchant_ids: ["111", "222"] });
-  });
-
-  it("флажки уходят булевыми значениями", async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, makeShop({ city_id: "750000000" })));
-    render(<Harness initial={makeShop({ city_id: "750000000" })} />);
-    fireEvent.click(screen.getByLabelText(t.ui.autoRaiseLabel));
-    fireEvent.click(save());
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    expect(sentBody(fetchMock)).toEqual({ auto_raise_enabled: true });
+    expect(sentBody(fetchMock)).toEqual({ min_reached: "min_price" });
   });
 });
 
-describe("ShopSettingsForm: без настройки минимальной цены (Т56)", () => {
-  it("поля «Если конкуренты ниже минимальной цены» нет, выпадающий список один", () => {
-    render(<Harness initial={makeShop({ city_id: "750000000" })} />);
-    expect(screen.queryByText(/Если конкуренты ниже минимальной цены/)).toBeNull();
-    expect(screen.getAllByRole("combobox")).toHaveLength(1);
+describe("ShopSettingsForm: стратегия и опция с пояснениями (Т61)", () => {
+  const shop = () => makeShop({ city_id: "750000000" });
+
+  it("две стратегии с пояснениями; фраза про рекомендованную цену в обоих", () => {
+    render(<Harness initial={shop()} />);
+    const select = screen.getByLabelText(t.ui.strategyLabel) as HTMLSelectElement;
+    expect(Array.from(select.options).map((o) => o.value)).toEqual(["below", "match"]);
+    expect(screen.getByRole("option", { name: "Ниже конкурента" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Равняться на конкурента" })).toBeInTheDocument();
+    // Видно пояснение только выбранной стратегии: два абзаца подряд читались как один.
+    expect(select.value).toBe("below");
+    expect(screen.getByText(t.ui.strategyBelowHint)).toBeInTheDocument();
+    expect(screen.queryByText(t.ui.strategyMatchHint)).toBeNull();
+    fireEvent.change(select, { target: { value: "match" } });
+    expect(screen.getByText(t.ui.strategyMatchHint)).toBeInTheDocument();
+    expect(screen.queryByText(t.ui.strategyBelowHint)).toBeNull();
+    for (const text of [t.ui.strategyBelowHint, t.ui.strategyMatchHint, t.ui.minReachedHint]) {
+      expect(text).toContain("если конкурентов нет, ставится рекомендованная");
+    }
   });
 
-  it("сохранение не шлёт below_min", async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, makeShop({ city_id: "750000000" })));
+  it("три варианта опции с пояснениями и общим текстом; отмечена текущая", () => {
+    render(<Harness initial={makeShop({ city_id: "750000000", min_reached: "recommended" })} />);
+    expect(screen.getByText(t.ui.minReachedLabel)).toBeInTheDocument();
+    expect(screen.getByText(t.ui.minReachedHint)).toBeInTheDocument();
+    for (const key of ["next_place", "min_price", "recommended"] as const) {
+      expect(screen.getByLabelText(t.minReached[key])).toBeInTheDocument();
+    }
+    expect(screen.getByLabelText(t.minReached.recommended)).toBeChecked();
+    expect(screen.getByText(t.ui.minReachedNextPlaceHint)).toBeInTheDocument();
+    expect(screen.getByText(t.ui.minReachedMinPriceHint)).toBeInTheDocument();
+    expect(screen.getByText(t.ui.minReachedRecommendedHint)).toBeInTheDocument();
+  });
+
+  it("пояснение «следующего места» называет оба порога и число прочитанных продавцов (В3)", () => {
+    expect(t.ui.minReachedNextPlaceHint).toContain("равна минимальной или ниже");
+    expect(t.ui.minReachedNextPlaceHint).toContain("ниже минимальной");
+    expect(t.ui.minReachedNextPlaceHint).toContain(
+      "первые 10 продавцов карточки, при необходимости 20",
+    );
+  });
+
+  it("полей «Исключённые магазины» и «Автоповышение цены» нет", () => {
+    render(<Harness initial={shop()} />);
+    expect(screen.queryByText(/Исключённые магазины/)).toBeNull();
+    expect(screen.queryByText(/Автоповышение/)).toBeNull();
+    expect(screen.queryByRole("textbox", { name: /Исключ/ })).toBeNull();
+  });
+
+  it("shopPatch: strategy и min_reached — только если изменены", () => {
+    const s = shop();
+    const base = {
+      strategy: s.strategy,
+      minReached: s.min_reached,
+      cityId: "750000000",
+      defaultStep: String(s.default_step),
+      botMode: s.bot_mode,
+    };
+    expect(shopPatch(s, base).patch).toEqual({});
+    expect(shopPatch(s, { ...base, strategy: "match" }).patch).toEqual({ strategy: "match" });
+    expect(shopPatch(s, { ...base, minReached: "next_place" }).patch).toEqual({});
+    expect(shopPatch(s, { ...base, minReached: "min_price" }).patch).toEqual({
+      min_reached: "min_price",
+    });
+  });
+});
+
+describe("ShopSettingsForm: шаг скрыт при «Равняться» (Т62)", () => {
+  it("выбор match скрывает «Шаг по умолчанию», below показывает", () => {
     render(<Harness initial={makeShop({ city_id: "750000000" })} />);
-    change(t.ui.strategyLabel, "hold_second");
+    expect(screen.getByLabelText(t.ui.defaultStepLabel)).toBeInTheDocument();
+    change(t.ui.strategyLabel, "match");
+    expect(screen.queryByLabelText(t.ui.defaultStepLabel)).toBeNull();
+    change(t.ui.strategyLabel, "below");
+    expect(screen.getByLabelText(t.ui.defaultStepLabel)).toHaveValue("1");
+  });
+
+  it("у магазина с match шаг скрыт сразу; при неизменном шаге default_step не уходит", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, makeShop({ city_id: "750000000", strategy: "match" })));
+    render(<Harness initial={makeShop({ city_id: "750000000", strategy: "match" })} />);
+    expect(screen.queryByLabelText(t.ui.defaultStepLabel)).toBeNull();
+    fireEvent.click(screen.getByLabelText(t.minReached.recommended));
     fireEvent.click(save());
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    expect(sentBody(fetchMock)).not.toHaveProperty("below_min");
+    expect(sentBody(fetchMock)).toEqual({ min_reached: "recommended" });
+  });
+
+  it("правка шага, затем match: шаг не отправляется и не блокирует сохранение", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, makeShop({ city_id: "750000000", strategy: "match" })));
+    render(<Harness initial={makeShop({ city_id: "750000000" })} />);
+    change(t.ui.defaultStepLabel, "abc");
+    change(t.ui.strategyLabel, "match");
+    fireEvent.click(save());
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(sentBody(fetchMock)).toEqual({ strategy: "match" });
   });
 });
 

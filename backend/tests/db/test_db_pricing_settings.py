@@ -1,4 +1,4 @@
-"""Т28: pricing_settings_for собирает настройки движка из модели без запросов к базе."""
+"""Т28, Т46: pricing_settings_for собирает настройки движка из модели без запросов к базе."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import pytest
 
 from kaspisa.db import Product, Shop, pricing_settings_for
 from kaspisa.pricing.engine import decide_price
-from kaspisa.pricing.types import Offer, PricingSettings, Strategy
+from kaspisa.pricing.types import MinReached, Offer, PricingSettings, Strategy
 
 
 def _shop(**overrides: object) -> Shop:
@@ -17,10 +17,9 @@ def _shop(**overrides: object) -> Shop:
         "id": uuid.uuid4(),
         "tenant_id": uuid.uuid4(),
         "merchant_uid": "my-shop",
-        "strategy": "hold_second",
-        "excluded_merchant_ids": ["bad-1", "bad-2"],
+        "strategy": "match",
+        "min_reached": "recommended",
         "default_step": 5,
-        "auto_raise_enabled": True,
     }
     values.update(overrides)
     return Shop(**values)
@@ -31,8 +30,6 @@ def _product(**overrides: object) -> Product:
         "sku": "s",
         "master_sku": "m",
         "title": "t",
-        "auto_decrease": True,
-        "auto_raise": False,
         "min_price": 900,
         "max_price": 1500,
         "step": 7,
@@ -44,23 +41,13 @@ def _product(**overrides: object) -> Product:
 def test_all_fields_come_from_the_right_columns() -> None:
     settings = pricing_settings_for(_shop(), _product())
     assert settings == PricingSettings(
-        strategy=Strategy.HOLD_SECOND,
-        auto_decrease=True,
-        auto_raise=False,
-        shop_auto_raise=True,
+        strategy=Strategy.MATCH,
+        min_reached=MinReached.RECOMMENDED,
         min_price=900,
         max_price=1500,
         step=7,
         own_merchant_id="my-shop",
-        excluded_merchant_ids=frozenset({"bad-1", "bad-2"}),
     )
-
-
-def test_auto_raise_flags_are_independent() -> None:
-    both = pricing_settings_for(_shop(auto_raise_enabled=False), _product(auto_raise=True))
-    assert both is not None
-    assert both.auto_raise is True
-    assert both.shop_auto_raise is False
 
 
 @pytest.mark.parametrize(

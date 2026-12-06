@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react";
 
 import { ApiError, updateShopSettings } from "@/api/client";
-import type { BotMode, Shop, ShopSettingsIn, Strategy } from "@/api/types";
+import type { BotMode, MinReached, Shop, ShopSettingsIn, Strategy } from "@/api/types";
 import { parseErrorText, t } from "@/i18n";
 import { parseIntField } from "@/lib/parse";
 import { BusyButton } from "./BusyButton";
@@ -11,20 +11,23 @@ import { ErrorMessage } from "./ErrorMessage";
 
 export interface ShopFormInput {
   strategy: string;
+  minReached: string;
   cityId: string;
-  excluded: string;
   defaultStep: string;
-  autoRaise: boolean;
   botMode: BotMode;
 }
 
 export interface ShopFormErrors {
   cityId?: string;
-  excluded?: string;
   defaultStep?: string;
 }
 
-const MAX_EXCLUDED = 200;
+const MIN_REACHED_HINTS: Record<MinReached, string> = {
+  next_place: t.ui.minReachedNextPlaceHint,
+  min_price: t.ui.minReachedMinPriceHint,
+  recommended: t.ui.minReachedRecommendedHint,
+};
+
 /** Астана: подставляется, пока у магазина город не задан (ADR 0014, ADR 0032). */
 const DEFAULT_CITY_ID = "710000000";
 
@@ -32,9 +35,8 @@ function toInput(shop: Shop): ShopFormInput {
   return {
     strategy: shop.strategy,
     cityId: shop.city_id ?? DEFAULT_CITY_ID,
-    excluded: shop.excluded_merchant_ids.join("\n"),
+    minReached: shop.min_reached,
     defaultStep: String(shop.default_step),
-    autoRaise: shop.auto_raise_enabled,
     botMode: shop.bot_mode,
   };
 }
@@ -48,25 +50,19 @@ export function shopPatch(
   const errors: ShopFormErrors = {};
 
   if (input.strategy !== original.strategy) patch.strategy = input.strategy as Strategy;
-  if (input.autoRaise !== original.auto_raise_enabled) patch.auto_raise_enabled = input.autoRaise;
+  if (input.minReached !== original.min_reached) patch.min_reached = input.minReached as MinReached;
   if (input.botMode !== original.bot_mode) patch.bot_mode = input.botMode;
 
   const city = input.cityId.trim();
   if (city !== "" && !/^[0-9]{1,32}$/.test(city)) errors.cityId = t.ui.cityInvalid;
   else if ((city === "" ? null : city) !== original.city_id) patch.city_id = city === "" ? null : city;
 
-  const ids = input.excluded
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line !== "");
-  if (ids.length > MAX_EXCLUDED) errors.excluded = t.ui.excludedTooMany;
-  else if (ids.join("\n") !== original.excluded_merchant_ids.join("\n")) {
-    patch.excluded_merchant_ids = ids;
+  // При «Равняться на конкурента» шаг не используется: поле скрыто, значение не отправляется (ADR 0043).
+  if (input.strategy !== "match") {
+    const step = parseIntField(input.defaultStep, { optional: false });
+    if (!step.ok) errors.defaultStep = parseErrorText(step);
+    else if (step.value !== original.default_step) patch.default_step = step.value as number;
   }
-
-  const step = parseIntField(input.defaultStep, { optional: false });
-  if (!step.ok) errors.defaultStep = parseErrorText(step);
-  else if (step.value !== original.default_step) patch.default_step = step.value as number;
 
   return { patch, errors };
 }
@@ -146,6 +142,28 @@ export function ShopSettingsForm({ shop, onShop }: { shop: Shop; onShop: (shop: 
           ))}
         </select>
       </label>
+      <small>
+        {input.strategy === "match" ? t.ui.strategyMatchHint : t.ui.strategyBelowHint}
+      </small>
+      <fieldset>
+        <legend>{t.ui.minReachedLabel}</legend>
+        <small>{t.ui.minReachedHint}</small>
+        {(Object.keys(t.minReached) as MinReached[]).map((value) => (
+          <div key={value}>
+            <label className="check">
+              <input
+                type="radio"
+                name="min_reached"
+                value={value}
+                checked={input.minReached === value}
+                onChange={() => set("minReached", value)}
+              />
+              {t.minReached[value]}
+            </label>
+            <small>{MIN_REACHED_HINTS[value]}</small>
+          </div>
+        ))}
+      </fieldset>
       <label>
         {t.ui.cityLabel}
         <input value={input.cityId} onChange={(e) => set("cityId", e.target.value)} />
@@ -155,32 +173,19 @@ export function ShopSettingsForm({ shop, onShop }: { shop: Shop; onShop: (shop: 
         <small>{t.ui.cityDefaulted}</small>
       ) : null}
       {errors.cityId ? <p role="alert">{errors.cityId}</p> : null}
-      <label>
-        {t.ui.excludedLabel}
-        <textarea
-          rows={4}
-          value={input.excluded}
-          onChange={(e) => set("excluded", e.target.value)}
-        />
-      </label>
-      {errors.excluded ? <p role="alert">{errors.excluded}</p> : null}
-      <label>
-        {t.ui.defaultStepLabel}
-        <input
-          inputMode="numeric"
-          value={input.defaultStep}
-          onChange={(e) => set("defaultStep", e.target.value)}
-        />
-      </label>
-      {errors.defaultStep ? <p role="alert">{errors.defaultStep}</p> : null}
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={input.autoRaise}
-          onChange={(e) => set("autoRaise", e.target.checked)}
-        />
-        {t.ui.autoRaiseLabel}
-      </label>
+      {input.strategy === "match" ? null : (
+        <>
+          <label>
+            {t.ui.defaultStepLabel}
+            <input
+              inputMode="numeric"
+              value={input.defaultStep}
+              onChange={(e) => set("defaultStep", e.target.value)}
+            />
+          </label>
+          {errors.defaultStep ? <p role="alert">{errors.defaultStep}</p> : null}
+        </>
+      )}
       <fieldset>
         <legend>{t.ui.botModeLabel}</legend>
         {(["off", "dry_run", "live"] as const).map((mode) => (

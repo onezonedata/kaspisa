@@ -175,6 +175,9 @@ def test_local_section_write_mode_and_update_steps() -> None:
         r"docker compose stop api worker\n\s*curl\.exe -fLO \S+\n\s*docker compose up -d", update
     )
     assert "data/backups" in update
+    # Команды — в папке с compose.yml, не внутри data (иначе setup не найдёт секреты).
+    assert "cd ~/kaspisa" in update
+    assert "не запускайте команды внутри `data`" in update
     # Что остаётся после обновления: данные, папка data и settings.env.
     assert "settings.env" in update
     deploy = (REPO / "docs" / "deploy.md").read_text(encoding="utf-8")

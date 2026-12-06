@@ -120,6 +120,8 @@ async def test_product_price_constraints(connection: AsyncConnection) -> None:
         "position = 3, position_over = 20": "ck_product_position_or_over",
         "competitors_count = -1": "ck_product_competitors_count_not_negative",
         "first_place_price = 0": "ck_product_first_place_price_positive",
+        "decision_reason = 'x', decision_place = 0": "ck_product_decision_place_positive",
+        "decision_place = 1": "ck_product_decision_place_with_reason",
     }
     for assignment, name in bad.items():
         await _rejected(
@@ -142,6 +144,8 @@ async def test_shop_setting_constraints(connection: AsyncConnection) -> None:
     bad = {
         "default_step = 0": "ck_shop_default_step_positive",
         "strategy = 'unknown'": "ck_shop_strategy",
+        "strategy = 'be_first'": "ck_shop_strategy",
+        "min_reached = 'foo'": "ck_shop_min_reached",
         "connection_state = 'unknown'": "ck_shop_connection_state",
         # connected без merchant_uid или без session_enc
         "connection_state = 'connected'": "ck_shop_connected_requires_session",
@@ -176,11 +180,11 @@ async def test_shop_defaults(connection: AsyncConnection) -> None:
     assert row["connection_version"] == 0
     assert row["bot_mode"] == "off"
     assert "bot_enabled" not in row
-    assert row["auto_raise_enabled"] is True
-    assert row["strategy"] == "be_first"
-    assert "below_min" not in row
+    assert row["strategy"] == "below"
+    assert row["min_reached"] == "next_place"
+    for removed in ("below_min", "auto_raise_enabled", "excluded_merchant_ids"):
+        assert removed not in row
     assert row["default_step"] == 1
-    assert row["excluded_merchant_ids"] == []
     assert row["merchant_uid"] is None
 
 

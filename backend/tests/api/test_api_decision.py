@@ -34,7 +34,8 @@ __all__ = [
 ]
 
 CHECKED = datetime(2030, 1, 1, 12, 0, tzinfo=UTC)
-DECISION_KEYS = ("decision_reason", "decision_target_price", "decision_write")
+DECISION_KEYS = ("decision_reason", "decision_target_price", "decision_write", "decision_place")
+EMPTY = (None, None, None, None)
 
 
 async def _setup(deps: ApiDeps, engine: AsyncEngine) -> tuple[Any, uuid.UUID, uuid.UUID]:
@@ -64,21 +65,22 @@ async def test_list_and_card_return_decision(deps: ApiDeps, raw_engine: AsyncEng
         decision_reason="undercut_first",
         decision_target_price=699,
         decision_write="dry_run",
+        decision_place=2,
     )
     fresh = await seed_product(raw_engine, tenant, shop_id)
     url = f"/api/shops/{shop_id}/products"
 
     listing = (await client.get(url)).json()["items"]
     by_id = {item["id"]: item for item in listing}
-    assert _decision(by_id[stuck]) == ("decrease_disabled", 600, None)
+    assert _decision(by_id[stuck]) == ("decrease_disabled", 600, None, None)
     assert by_id[stuck]["last_checked_at"] == "2030-01-01T12:00:00Z"
-    assert _decision(by_id[changed]) == ("undercut_first", 699, "dry_run")
-    assert _decision(by_id[fresh]) == (None, None, None)
+    assert _decision(by_id[changed]) == ("undercut_first", 699, "dry_run", 2)
+    assert _decision(by_id[fresh]) == EMPTY
     assert all(item["pending_write"] is None for item in listing)
     for product, expected in (
-        (stuck, ("decrease_disabled", 600, None)),
-        (changed, ("undercut_first", 699, "dry_run")),
-        (fresh, (None, None, None)),
+        (stuck, ("decrease_disabled", 600, None, None)),
+        (changed, ("undercut_first", 699, "dry_run", 2)),
+        (fresh, EMPTY),
     ):
         card = await client.get(f"{url}/{product}")
         assert card.status_code == 200, card.text
@@ -89,8 +91,8 @@ async def _decisions(engine: AsyncEngine) -> list[tuple[Any, ...]]:
     async with engine.connect() as conn:
         rows = await conn.execute(
             text(
-                "SELECT decision_reason, decision_target_price, decision_write FROM product "
-                "ORDER BY id"
+                "SELECT decision_reason, decision_target_price, decision_write, decision_place "
+                "FROM product ORDER BY id"
             )
         )
         return [tuple(row) for row in rows]
@@ -109,10 +111,11 @@ async def test_product_edit_resets_decision_but_shop_edit_does_not(
             decision_reason="undercut_first",
             decision_target_price=699,
             decision_write="sent",
+            decision_place=2,
         )
         for _ in range(3)
     ]
-    keep = ("undercut_first", 699, "sent")
+    keep = ("undercut_first", 699, "sent", 2)
     assert await _decisions(raw_engine) == [keep] * 3
 
     shop = await client.patch(f"/api/shops/{shop_id}/settings", json={"default_step": 5})
@@ -123,15 +126,15 @@ async def test_product_edit_resets_decision_but_shop_edit_does_not(
         f"/api/shops/{shop_id}/products/{seeded[0]}", json={"min_price": 500}
     )
     assert single.status_code == 200, single.text
-    assert _decision(single.json()) == (None, None, None)
-    assert await _decisions(raw_engine) == [(None, None, None), keep, keep]
+    assert _decision(single.json()) == EMPTY  # место обнуляется вместе с решением (Т53)
+    assert await _decisions(raw_engine) == [EMPTY, keep, keep]
 
     bulk = await client.patch(
         f"/api/shops/{shop_id}/products",
-        json={"product_ids": seeded[1:], "changes": {"auto_raise": True}},
+        json={"product_ids": seeded[1:], "changes": {"step": 4}},
     )
     assert bulk.status_code == 200, bulk.text
-    assert await _decisions(raw_engine) == [(None, None, None)] * 3
+    assert await _decisions(raw_engine) == [EMPTY] * 3
 
 
 async def test_edit_keeps_refused_decision_while_the_fingerprint_still_matches(
@@ -139,7 +142,7 @@ async def test_edit_keeps_refused_decision_while_the_fingerprint_still_matches(
 ) -> None:
     """ADR 0020: на пути отпечатка отказа итог остаётся `refused`; правка границ его сбрасывает."""
     client, tenant, shop_id = await _setup(deps, raw_engine)
-    refused = ("undercut_first", 699, "refused")
+    refused = ("undercut_first", 699, "refused", 2)
     ids = [
         await seed_product(
             raw_engine,
@@ -153,12 +156,13 @@ async def test_edit_keeps_refused_decision_while_the_fingerprint_still_matches(
             decision_reason="undercut_first",
             decision_target_price=699,
             decision_write="refused",
+            decision_place=2,
         )
         for _ in range(3)
     ]
     url = f"/api/shops/{shop_id}/products"
 
-    step = await client.patch(f"{url}/{ids[0]}", json={"step": 5, "auto_raise": True})
+    step = await client.patch(f"{url}/{ids[0]}", json={"step": 5})
     assert step.status_code == 200, step.text
     assert _decision(step.json()) == refused
     same_bounds = await client.patch(f"{url}/{ids[0]}", json={"min_price": 600})
@@ -169,8 +173,8 @@ async def test_edit_keeps_refused_decision_while_the_fingerprint_still_matches(
     assert await _decisions(raw_engine) == [refused] * 3
 
     bounds = await client.patch(f"{url}/{ids[0]}", json={"max_price": 900})
-    assert _decision(bounds.json()) == (None, None, None)
-    assert await _decisions(raw_engine) == [(None, None, None), refused, refused]
+    assert _decision(bounds.json()) == EMPTY
+    assert await _decisions(raw_engine) == [EMPTY, refused, refused]
 
 
 async def test_edit_resets_refused_decision_when_min_price_changes(
@@ -194,7 +198,7 @@ async def test_edit_resets_refused_decision_when_min_price_changes(
         f"/api/shops/{shop_id}/products/{product_id}", json={"min_price": 650}
     )
     assert response.status_code == 200, response.text
-    assert _decision(response.json()) == (None, None, None)
+    assert _decision(response.json()) == EMPTY
 
 
 async def test_edit_resets_decision_without_fingerprint_or_without_refused_write(
@@ -226,7 +230,7 @@ async def test_edit_resets_decision_without_fingerprint_or_without_refused_write
             f"/api/shops/{shop_id}/products/{product_id}", json={"step": 5}
         )
         assert response.status_code == 200, response.text
-        assert _decision(response.json()) == (None, None, None)
+        assert _decision(response.json()) == EMPTY
 
 
 async def test_journal_returns_no_change_rows(deps: ApiDeps, raw_engine: AsyncEngine) -> None:

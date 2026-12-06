@@ -13,10 +13,6 @@ import { PasswordConfirm } from "./PasswordConfirm";
 const TOGGLES: { label: string; changes: Partial<BulkChanges> }[] = [
   { label: t.ui.bulkTrackOn, changes: { tracked: true } },
   { label: t.ui.bulkTrackOff, changes: { tracked: false } },
-  { label: t.ui.bulkDecreaseOn, changes: { auto_decrease: true } },
-  { label: t.ui.bulkDecreaseOff, changes: { auto_decrease: false } },
-  { label: t.ui.bulkRaiseOn, changes: { auto_raise: true } },
-  { label: t.ui.bulkRaiseOff, changes: { auto_raise: false } },
 ];
 
 export function BulkBar({

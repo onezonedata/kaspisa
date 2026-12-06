@@ -224,11 +224,10 @@ async def test_update_settings_partially(deps: ApiDeps, raw_engine: AsyncEngine)
     first = await client.patch(
         f"/api/shops/{shop_id}/settings",
         json={
-            "strategy": "hold_second",
+            "strategy": "match",
+            "min_reached": "recommended",
             "city_id": "750000000",
-            "excluded_merchant_ids": ["m1", "m1", "m2"],
             "default_step": 5,
-            "auto_raise_enabled": False,
             "bot_mode": "live",
         },
     )
@@ -236,16 +235,29 @@ async def test_update_settings_partially(deps: ApiDeps, raw_engine: AsyncEngine)
 
     assert first.status_code == 200
     expected = {
-        "strategy": "hold_second",
+        "strategy": "match",
+        "min_reached": "recommended",
         "city_id": "750000000",
-        "excluded_merchant_ids": ["m1", "m2"],
         "default_step": 5,
-        "auto_raise_enabled": False,
         "bot_mode": "live",
     }
     assert {key: first.json()[key] for key in expected} == expected
     assert second.status_code == 200
     assert {key: second.json()[key] for key in expected} == {**expected, "default_step": 7}
+    for removed in ("excluded_merchant_ids", "auto_raise_enabled"):
+        assert removed not in first.json()
+
+
+async def test_new_shop_has_default_strategy_and_option(
+    deps: ApiDeps, raw_engine: AsyncEngine
+) -> None:
+    """Т50: новый магазин - «Ниже конкурента» и «Бороться за следующее место»."""
+    client = await signed_in(deps)
+    shop_id = await seed_shop(deps, raw_engine, await tenant_of(raw_engine, "a@example.com"))
+    shops = await client.get("/api/shops")
+    assert shops.status_code == 200
+    shop = next(item for item in shops.json() if item["id"] == str(shop_id))
+    assert (shop["strategy"], shop["min_reached"]) == ("below", "next_place")
 
 
 async def test_settings_validation(deps: ApiDeps, raw_engine: AsyncEngine) -> None:
@@ -261,11 +273,15 @@ async def test_settings_validation(deps: ApiDeps, raw_engine: AsyncEngine) -> No
         {"strategy": "foo"},
         {"below_min": "drop_to_min"},  # настройки больше нет (ADR 0020)
         {"strategy": "be_first", "below_min": "do_nothing"},
+        {"strategy": "be_first"},  # стратегий «быть первым», «держать второе» больше нет
+        {"strategy": "hold_second"},
+        {"min_reached": "foo"},
+        {"auto_raise_enabled": False},  # полей больше нет (ADR 0043)
+        {"excluded_merchant_ids": []},
         {},
         {"bot_mode": None},
         {"bot_mode": "on"},
         {"bot_enabled": True},  # поля больше нет (ADR 0024)
-        {"excluded_merchant_ids": [str(n) for n in range(201)]},
     ]
     for body in bad_bodies:
         response = await client.patch(url, json=body)

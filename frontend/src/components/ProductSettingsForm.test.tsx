@@ -2,9 +2,10 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Product } from "@/api/types";
+import type { Product, Shop } from "@/api/types";
 import { t } from "@/i18n";
-import { makeProduct } from "@/test/fixtures";
+import { makeProduct, makeShop } from "@/test/fixtures";
+import { ShellShopProvider } from "./shell-shop";
 import { emptyResponse, jsonResponse, sentBody, stubFetch } from "@/test/http";
 import { ProductSettingsForm, productPatch, type ProductFormInput } from "./ProductSettingsForm";
 
@@ -178,8 +179,6 @@ describe("productPatch: свойство границ (Т43)", () => {
           cases += 1;
           const input: ProductFormInput = {
             tracked: product.tracked,
-            autoDecrease: product.auto_decrease,
-            autoRaise: product.auto_raise,
             minPrice: inMin ?? (oMin === null ? "" : String(oMin)),
             maxPrice: inMax ?? (oMax === null ? "" : String(oMax)),
             step: String(product.step),
@@ -233,6 +232,44 @@ describe("productPatch: свойство границ (Т43)", () => {
       }
     }
     expect(cases).toBe(512);
+  });
+});
+
+describe("ProductSettingsForm: рекомендованная цена и шаг (Т63)", () => {
+  const inShell = (shop: Shop | null, product = makeProduct()) =>
+    render(
+      <ShellShopProvider value={{ shop, update: () => {} }}>
+        <Harness initial={product} />
+      </ShellShopProvider>,
+    );
+
+  it("нет автоснижения и автоповышения; у поля максимума — «Рекомендованная цена» с пояснением", () => {
+    render(<Harness initial={makeProduct()} />);
+    expect(screen.queryByText(/Автоснижение/)).toBeNull();
+    expect(screen.queryByText(/Автоповышение/)).toBeNull();
+    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+    expect(screen.getByLabelText("Рекомендованная цена, ₸")).toBeInTheDocument();
+    expect(screen.queryByText(/Максимальная цена/)).toBeNull();
+    expect(screen.getByText(t.ui.maxPriceHint)).toBeInTheDocument();
+    expect(t.ui.maxPriceHint).toBe(
+      "Выше неё бот цену не ставит; если конкурентов нет, ставится она",
+    );
+  });
+
+  it("шаг скрыт, когда магазин оболочки match; виден при below и при неизвестном магазине", () => {
+    const { unmount } = inShell(makeShop({ strategy: "match" }));
+    expect(screen.queryByLabelText(t.ui.stepLabel)).toBeNull();
+    unmount();
+    const second = inShell(makeShop({ strategy: "below" }));
+    expect(screen.getByLabelText(t.ui.stepLabel)).toBeInTheDocument();
+    second.unmount();
+    inShell(null);
+    expect(screen.getByLabelText(t.ui.stepLabel)).toBeInTheDocument();
+  });
+
+  it("магазин оболочки другой — шаг виден", () => {
+    inShell(makeShop({ id: "22222222-2222-4222-8222-222222222222", strategy: "match" }));
+    expect(screen.getByLabelText(t.ui.stepLabel)).toBeInTheDocument();
   });
 });
 

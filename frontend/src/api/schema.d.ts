@@ -556,16 +556,6 @@ export interface components {
          */
         BulkChanges: {
             /**
-             * Auto Decrease
-             * @default false
-             */
-            auto_decrease?: boolean;
-            /**
-             * Auto Raise
-             * @default false
-             */
-            auto_raise?: boolean;
-            /**
              * Step
              * @default 1
              */
@@ -632,6 +622,14 @@ export interface components {
             /** Password */
             password: string;
         };
+        /**
+         * MinReached
+         * @description Что делать, когда цена конкурента достигла минимальной (ADR 0043).
+         *
+         *     Достигла минимальной: для BELOW — цена конкурента ≤ минимальной, для MATCH — < минимальной.
+         * @enum {string}
+         */
+        MinReached: "next_place" | "min_price" | "recommended";
         /**
          * OwnerEventKind
          * @description Вид события журнала действий владельца (ADR 0024).
@@ -754,14 +752,12 @@ export interface components {
         };
         /** ProductOut */
         ProductOut: {
-            /** Auto Decrease */
-            auto_decrease: boolean;
-            /** Auto Raise */
-            auto_raise: boolean;
             /** Competitors Count */
             competitors_count: number | null;
             /** Current Price */
             current_price: number | null;
+            /** Decision Place */
+            decision_place: number | null;
             /** Decision Reason */
             decision_reason: string | null;
             /** Decision Target Price */
@@ -821,16 +817,6 @@ export interface components {
          * @description Частичная правка товара: поле, которого нет в теле, не меняется.
          */
         ProductSettingsIn: {
-            /**
-             * Auto Decrease
-             * @default false
-             */
-            auto_decrease?: boolean;
-            /**
-             * Auto Raise
-             * @default false
-             */
-            auto_raise?: boolean;
             /** Max Price */
             max_price?: number | null;
             /** Min Price */
@@ -862,8 +848,6 @@ export interface components {
         };
         /** ShopOut */
         ShopOut: {
-            /** Auto Raise Enabled */
-            auto_raise_enabled: boolean;
             bot_mode: components["schemas"]["BotMode"];
             /** Catalog Loading */
             catalog_loading: boolean;
@@ -887,8 +871,6 @@ export interface components {
             created_at: string;
             /** Default Step */
             default_step: number;
-            /** Excluded Merchant Ids */
-            excluded_merchant_ids: string[];
             /** Halt Reason */
             halt_reason: string | null;
             /** Halted At */
@@ -900,6 +882,8 @@ export interface components {
             id: string;
             /** Merchant Uid */
             merchant_uid: string | null;
+            /** Min Reached */
+            min_reached: string;
             /** Resend Available In Seconds */
             resend_available_in_seconds: number | null;
             /** Restart Required */
@@ -914,11 +898,6 @@ export interface components {
          * @description Частичная правка: поле, которого нет в теле, не меняется (по `model_fields_set`).
          */
         ShopSettingsIn: {
-            /**
-             * Auto Raise Enabled
-             * @default true
-             */
-            auto_raise_enabled?: boolean;
             /** @default off */
             bot_mode?: components["schemas"]["BotMode"];
             /** City Id */
@@ -928,17 +907,17 @@ export interface components {
              * @default 1
              */
             default_step?: number;
-            /** Excluded Merchant Ids */
-            excluded_merchant_ids?: string[];
-            /** @default be_first */
+            /** @default next_place */
+            min_reached?: components["schemas"]["MinReached"];
+            /** @default below */
             strategy?: components["schemas"]["Strategy"];
         };
         /**
          * Strategy
-         * @description Стратегия магазина.
+         * @description Стратегия магазина (ADR 0043).
          * @enum {string}
          */
-        Strategy: "be_first" | "match_first" | "hold_second";
+        Strategy: "below" | "match";
         /** SyncResult */
         SyncResult: {
             /** Added */

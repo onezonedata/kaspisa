@@ -235,8 +235,6 @@ export function ProductsTable({
                 <th className="num">{t.ui.colMin}</th>
                 <th className="num">{t.ui.colMax}</th>
                 <th className="num">{t.ui.colStep}</th>
-                <th>{t.ui.colDecrease}</th>
-                <th>{t.ui.colRaise}</th>
                 <th className="num">{t.ui.colPrice}</th>
                 <th className="num">{t.ui.colPosition}</th>
                 <th className="num">{t.ui.colCompetitors}</th>
@@ -283,8 +281,6 @@ export function ProductsTable({
                   <td className="num">{boundPrice(p.min_price)}</td>
                   <td className="num">{boundPrice(p.max_price)}</td>
                   <td className="num">{p.step}</td>
-                  <td>{p.auto_decrease ? t.ui.yes : t.ui.no}</td>
-                  <td>{p.auto_raise ? t.ui.yes : t.ui.no}</td>
                   <td className="num price">{priceText(p.current_price)}</td>
                   <td className="num">{trackedPosition(p)}</td>
                   <td className="num">{countText(p.competitors_count)}</td>

@@ -105,7 +105,7 @@ mkdir kaspisa; cd kaspisa; curl -fLO https://github.com/onezonedata/kaspisa/rele
 
 **Как узнать о новой версии.** В интерфейсе kaspisa вверху появляется плашка «Вышла версия …, у вас …» с кнопкой «Как обновить»: она показывает те же команды, что ниже. Список выпусков и что в них изменилось — на странице `https://github.com/onezonedata/kaspisa/releases`.
 
-**Как обновить.** Откройте PowerShell (Windows) или Терминал (macOS, Linux), перейдите в папку `kaspisa` (`cd kaspisa`) и выполните три команды по очереди:
+**Как обновить.** Откройте PowerShell (Windows) или Терминал (macOS, Linux) и перейдите в папку `kaspisa`: `cd ~/kaspisa` (Windows: `cd ~\kaspisa`). Это папка, где лежат `compose.yml` и папка `data`; не запускайте команды внутри `data`, иначе kaspisa не найдёт секреты и откажется запускаться с сообщением «база kaspisa уже есть, а секретов … нет» — тогда вернитесь в папку `kaspisa` и повторите. Затем выполните три команды по очереди:
 
 ```
 docker compose stop api worker

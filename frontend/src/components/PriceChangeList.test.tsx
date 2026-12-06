@@ -49,6 +49,19 @@ describe("PriceChangeList: строка (Т39)", () => {
     expect(screen.getByText(t.result.dry_run)).toBeInTheDocument();
   });
 
+  it("тексты этапа 27: рекомендованная, «ниже конкурента», старая строка, без места (Т66)", async () => {
+    reply([
+      makePriceChange({ id: 1, reason: "undercut_first", capped_at_max: true }),
+      makePriceChange({ id: 2, sku: "SKU-2", reason: "held_second", skipped_competitors: 2 }),
+    ]);
+    render(<PriceChangeList shopId={SHOP} />);
+    expect(await screen.findByText("ограничено рекомендованной")).toBeInTheDocument();
+    expect(screen.getByText("ниже конкурента")).toBeInTheDocument();
+    expect(screen.getByText("второе место")).toBeInTheDocument();
+    expect(screen.getByText("отброшено конкурентов: 2")).toBeInTheDocument();
+    expect(screen.queryByText(/борется за/)).toBeNull();
+  });
+
   it("без подробностей лишних строк нет", async () => {
     reply([makePriceChange({ target_price: null })]);
     render(<PriceChangeList shopId={SHOP} />);

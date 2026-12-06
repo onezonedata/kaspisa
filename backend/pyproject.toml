@@ -1,6 +1,6 @@
 [project]
 name = "kaspisa"
-version = "0.3.1"
+version = "0.4.0"
 description = "Сервис автоматического управления ценами продавцов Kaspi"
 readme = "README.md"
 requires-python = ">=3.13"

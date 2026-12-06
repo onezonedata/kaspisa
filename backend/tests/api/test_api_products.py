@@ -138,8 +138,6 @@ async def test_update_product(deps: ApiDeps, raw_engine: AsyncEngine) -> None:
             "min_price": 1000,
             "max_price": 1500,
             "step": 10,
-            "auto_decrease": True,
-            "auto_raise": True,
         },
     )
     assert first.status_code == 200, first.text
@@ -150,7 +148,9 @@ async def test_update_product(deps: ApiDeps, raw_engine: AsyncEngine) -> None:
         1500,
         10,
     )
-    assert (body["auto_decrease"], body["auto_raise"]) == (True, True)
+    assert "auto_decrease" not in body
+    assert "auto_raise" not in body
+    assert body["decision_place"] is None
 
     above = await client.patch(url, json={"max_price": 900})
     assert above.status_code == 422
@@ -175,6 +175,8 @@ async def test_update_product_validation(deps: ApiDeps, raw_engine: AsyncEngine)
         {"step": 0},
         {"tracked": None},
         {"foo": 1},
+        {"auto_decrease": True},  # выключателей больше нет (ADR 0043)
+        {"auto_raise": True},
         {"max_price": 100_000_001},
         {},
     ]
@@ -316,16 +318,38 @@ async def test_bulk_update(deps: ApiDeps, raw_engine: AsyncEngine) -> None:
     for body in bad:
         response = await client.patch(url, json=body)
         assert response.status_code == 422, body
-    steps = await client.patch(
-        url,
-        json={
-            "product_ids": [first],
-            "changes": {"step": 4, "auto_raise": True, "auto_decrease": True},
-        },
-    )
+    for removed in ("auto_raise", "auto_decrease"):
+        refused = await client.patch(
+            url, json={"product_ids": [first], "changes": {"step": 4, removed: True}}
+        )
+        assert refused.status_code == 422, removed
+    steps = await client.patch(url, json={"product_ids": [first], "changes": {"step": 4}})
     assert steps.status_code == 200
-    row = await _row(raw_engine, first)
-    assert (row["step"], row["auto_raise"], row["auto_decrease"]) == (4, True, True)
+    assert (await _row(raw_engine, first))["step"] == 4
+
+
+async def test_old_reason_codes_are_returned_as_strings(
+    deps: ApiDeps, raw_engine: AsyncEngine
+) -> None:
+    """Т51: удалённые коды причин в старых данных не роняют API."""
+    client, tenant, shop_id = await _setup(deps, raw_engine)
+    product = await seed_product(
+        raw_engine, tenant, shop_id, decision_reason="raise_disabled", decision_target_price=900
+    )
+    await sql_exec(
+        raw_engine,
+        "INSERT INTO price_change (tenant_id, shop_id, product_id, old_price, new_price, "
+        "reason, result) VALUES (:t, :s, :p, 100, 90, 'held_second', 'applied')",
+        t=tenant,
+        s=shop_id,
+        p=product,
+    )
+    card = await client.get(f"/api/shops/{shop_id}/products/{product}")
+    assert card.status_code == 200, card.text
+    assert card.json()["decision_reason"] == "raise_disabled"
+    journal = await client.get(f"/api/shops/{shop_id}/price-changes")
+    assert journal.status_code == 200, journal.text
+    assert [item["reason"] for item in journal.json()["items"]] == ["held_second"]
 
 
 async def test_product_isolation(deps: ApiDeps, raw_engine: AsyncEngine) -> None:

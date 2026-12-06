@@ -107,6 +107,49 @@ describe("словарь этапа 13 (Т61)", () => {
   });
 });
 
+describe("словарь этапа 27 (Т68)", () => {
+  it.each([
+    "undercut_first", "matched_first", "no_competitors_raised_to_max", "dropped_to_min",
+    "min_reached_recommended", "all_below_min_recommended", "own_offer_missing", "out_of_bounds",
+    "competitors_unseen", "at_min_price", "already_at_target", "bounds_missing",
+    // Удалённые из движка коды: тексты нужны для прежних строк журнала.
+    "held_second", "no_competitors_raise_off", "raise_disabled", "decrease_disabled",
+  ])("есть текст причины %s", (code) => {
+    expect(codeText(t.reason, code)).not.toContain(t.common.unknownCode);
+  });
+
+  it("стратегии, опции и пояснения", () => {
+    expect(t.strategy).toEqual({ below: "Ниже конкурента", match: "Равняться на конкурента" });
+    expect(t.minReached).toEqual({
+      next_place: "Бороться за следующее место",
+      min_price: "Опустить до минимальной",
+      recommended: "Поставить рекомендованную цену",
+    });
+    for (const key of [
+      "strategyBelowHint", "strategyMatchHint", "minReachedLabel", "minReachedHint",
+      "minReachedNextPlaceHint", "minReachedMinPriceHint", "minReachedRecommendedHint",
+      "maxPriceLabel", "maxPriceHint", "colMax", "cappedAtMax", "placeFirst", "placeAfterOne",
+      "placeAfterMany",
+    ] as const) {
+      expect(t.ui[key], key).not.toBe("");
+    }
+    expect(t.ui.maxPriceLabel).toBe("Рекомендованная цена, ₸");
+    expect(t.ui.colMax).toBe("Рек.");
+    expect(t.reason.undercut_first).toBe("ниже конкурента");
+  });
+
+  it("удалённых ключей нет", () => {
+    for (const key of [
+      "excludedLabel", "excludedTooMany", "autoRaiseLabel", "autoDecreaseLabel", "colDecrease",
+      "colRaise", "bulkDecreaseOn", "bulkDecreaseOff", "bulkRaiseOn", "bulkRaiseOff",
+    ]) {
+      expect(t.ui, key).not.toHaveProperty(key);
+    }
+    expect(t.fields).not.toHaveProperty("body.excluded_merchant_ids");
+    expect(t.strategy).not.toHaveProperty("be_first");
+  });
+});
+
 describe("словарь этапа 8 (Т33)", () => {
   it("есть тексты not_live, password_required, password_invalid", () => {
     expect(codeText(t.write, "not_live")).not.toContain(t.common.unknownCode);

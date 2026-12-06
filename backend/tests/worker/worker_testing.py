@@ -211,8 +211,8 @@ async def seed_shop(
             row = await conn.execute(
                 text(
                     "INSERT INTO product (tenant_id, shop_id, sku, master_sku, title, step, "
-                    "tracked, auto_decrease, min_price, max_price, last_checked_at) VALUES "
-                    "(:t, :s, :sku, :m, 'Товар', 1, true, true, 50, 500, :lc) RETURNING id"
+                    "tracked, min_price, max_price, last_checked_at) VALUES "
+                    "(:t, :s, :sku, :m, 'Товар', 1, true, 50, 500, :lc) RETURNING id"
                 ),
                 {"t": tenant_id, "s": shop.id, "sku": sku, "m": f"master-{sku}", "lc": checked},
             )

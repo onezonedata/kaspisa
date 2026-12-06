@@ -101,3 +101,16 @@ describe("BulkBar: повторный пароль (Т31)", () => {
     expect(await screen.findByText(t.ui.passwordLockedHint)).toBeInTheDocument();
   });
 });
+
+describe("BulkBar: набор действий (Т65)", () => {
+  it("кнопок автоснижения и автоповышения нет; отслеживание и шаг есть", () => {
+    render(<BulkBar shopId={SHOP} selectedIds={[1]} onDone={onDone} />);
+    expect(screen.queryByRole("button", { name: /автоснижение/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /автоповышение/i })).toBeNull();
+    expect(screen.getByRole("button", { name: t.ui.bulkTrackOn })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: t.ui.bulkTrackOff })).toBeInTheDocument();
+    expect(screen.getByLabelText(t.ui.bulkStepLabel)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: t.ui.bulkStepApply })).toBeInTheDocument();
+    expect(screen.getAllByRole("button")).toHaveLength(3);
+  });
+});

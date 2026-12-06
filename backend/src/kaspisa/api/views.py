@@ -42,10 +42,9 @@ def shop_out(
         halt_reason=shop.halt_reason,
         halted_at=shop.halted_at,
         strategy=shop.strategy,
+        min_reached=shop.min_reached,
         city_id=shop.city_id,
-        excluded_merchant_ids=list(shop.excluded_merchant_ids),
         default_step=shop.default_step,
-        auto_raise_enabled=shop.auto_raise_enabled,
         bot_mode=BotMode(shop.bot_mode),
         server_dry_run=server_dry_run,
         created_at=shop.created_at,
@@ -116,8 +115,6 @@ def product_out(product: Product, pending: PendingWrite | None = None) -> Produc
         master_sku=product.master_sku,
         title=product.title,
         tracked=product.tracked,
-        auto_decrease=product.auto_decrease,
-        auto_raise=product.auto_raise,
         min_price=product.min_price,
         max_price=product.max_price,
         step=product.step,
@@ -135,6 +132,7 @@ def product_out(product: Product, pending: PendingWrite | None = None) -> Produc
         decision_reason=product.decision_reason,
         decision_target_price=product.decision_target_price,
         decision_write=product.decision_write,
+        decision_place=product.decision_place,
         pending_write=pending,
     )
 

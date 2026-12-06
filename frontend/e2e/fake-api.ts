@@ -22,8 +22,8 @@ import { makePendingWrite, makePriceChange, makeProduct, makeShop } from "../src
 const PRICE_MAX = 100_000_000;
 const isPrice = (v: unknown): v is number =>
   typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= PRICE_MAX;
-const PRODUCT_KEYS = ["tracked", "auto_decrease", "auto_raise", "min_price", "max_price", "step"];
-const BULK_KEYS = ["tracked", "auto_decrease", "auto_raise", "step"];
+const PRODUCT_KEYS = ["tracked", "min_price", "max_price", "step"];
+const BULK_KEYS = ["tracked", "step"];
 
 /** Проверка тела по схеме сервера: пути полей 422 — `body.<поле>`; null — тело верное. */
 function invalidFields(body: Record<string, unknown>, allowed: string[], nullable: string[]) {
@@ -32,7 +32,7 @@ function invalidFields(body: Record<string, unknown>, allowed: string[], nullabl
   if (Object.keys(body).length === 0) return ["body"];
   for (const [key, value] of Object.entries(body)) {
     if (!allowed.includes(key)) fields.push(path(key));
-    else if (["tracked", "auto_decrease", "auto_raise"].includes(key)) {
+    else if (key === "tracked") {
       if (typeof value !== "boolean") fields.push(path(key));
     } else if (value === null ? !nullable.includes(key) : !isPrice(value)) fields.push(path(key));
   }
@@ -385,6 +385,7 @@ export class FakeApi {
         skip_reason: null,
         skipped_at: null,
         decision_reason: null,
+        decision_place: null,
         decision_target_price: null,
         decision_write: null,
       });

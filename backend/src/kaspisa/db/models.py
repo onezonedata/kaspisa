@@ -8,7 +8,6 @@ from enum import StrEnum
 from typing import Any
 
 from sqlalchemy import (
-    ARRAY,
     BigInteger,
     Boolean,
     CheckConstraint,
@@ -30,7 +29,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from kaspisa.db.base import Base
-from kaspisa.pricing.types import Strategy
+from kaspisa.pricing.types import MinReached, Strategy
 
 
 class ShopConnectionState(StrEnum):
@@ -145,6 +144,7 @@ class Shop(Base):
     __table_args__ = (
         CheckConstraint(_in_list("connection_state", ShopConnectionState), name="connection_state"),
         CheckConstraint(_in_list("strategy", Strategy), name="strategy"),
+        CheckConstraint(_in_list("min_reached", MinReached), name="min_reached"),
         CheckConstraint("default_step >= 1", name="default_step_positive"),
         CheckConstraint(_in_list("bot_mode", BotMode), name="bot_mode"),
         CheckConstraint(
@@ -183,16 +183,14 @@ class Shop(Base):
     )
     connection_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     strategy: Mapped[str] = mapped_column(
-        String(32), default=Strategy.BE_FIRST.value, server_default="be_first"
+        String(32), default=Strategy.BELOW.value, server_default="below"
+    )
+    # Что делать, когда цена конкурента достигла минимальной (ADR 0043).
+    min_reached: Mapped[str] = mapped_column(
+        String(16), default=MinReached.NEXT_PLACE.value, server_default="next_place"
     )
     city_id: Mapped[str | None] = mapped_column(Text)
-    excluded_merchant_ids: Mapped[list[str]] = mapped_column(
-        ARRAY(Text), default=list, server_default=text("'{}'")
-    )
     default_step: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
-    auto_raise_enabled: Mapped[bool] = mapped_column(
-        Boolean, default=True, server_default=text("true")
-    )
     bot_mode: Mapped[str] = mapped_column(
         String(16), default=BotMode.OFF.value, server_default="off"
     )
@@ -276,6 +274,13 @@ class Product(Base):
             name="decision_target_price_positive",
         ),
         CheckConstraint(
+            "decision_place IS NULL OR decision_reason IS NOT NULL",
+            name="decision_place_with_reason",
+        ),
+        CheckConstraint(
+            "decision_place IS NULL OR decision_place >= 1", name="decision_place_positive"
+        ),
+        CheckConstraint(
             "(stock_reset_at IS NULL) = (stock_reset_points IS NULL)",
             name="stock_reset_with_points",
         ),
@@ -300,10 +305,6 @@ class Product(Base):
     sku: Mapped[str] = mapped_column(Text)
     master_sku: Mapped[str] = mapped_column(Text)
     title: Mapped[str] = mapped_column(Text)
-    auto_decrease: Mapped[bool] = mapped_column(
-        Boolean, default=False, server_default=text("false")
-    )
-    auto_raise: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     min_price: Mapped[int | None] = mapped_column(Integer)
     max_price: Mapped[int | None] = mapped_column(Integer)
     # Якорь минимума (ADR 0024): от него меряется «опасное» снижение; без пароля только растёт.
@@ -324,6 +325,8 @@ class Product(Base):
     decision_reason: Mapped[str | None] = mapped_column(Text)
     decision_target_price: Mapped[int | None] = mapped_column(Integer)
     decision_write: Mapped[str | None] = mapped_column(Text)
+    # Место, за которое борется бот (ADR 0043); только вместе с причиной решения.
+    decision_place: Mapped[int | None] = mapped_column(Integer)
     # Отслеживается ли товар ботом (по умолчанию нет).
     tracked: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     # Бот выключил товар из-за сброса остатка (ADR 0038): время и точки через запятую.

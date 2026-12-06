@@ -528,7 +528,7 @@ async def seed_shop(
             id=shop.id,
         )
     for column, value in settings.items():
-        assert column in {"city_id", "bot_mode", "default_step", "strategy"}
+        assert column in {"city_id", "bot_mode", "default_step", "strategy", "min_reached"}
         await sql_exec(engine, f"UPDATE shop SET {column} = :v WHERE id = :id", v=value, id=shop.id)
     return shop.id
 
@@ -568,14 +568,20 @@ async def seed_product(
         )
     decision = {key: extra.pop(key) for key in tuple(extra) if key.startswith("decision_")}
     if decision:  # CHECK связывает три поля решения с причиной
-        assert set(decision) <= {"decision_reason", "decision_target_price", "decision_write"}
+        assert set(decision) <= {
+            "decision_reason",
+            "decision_target_price",
+            "decision_write",
+            "decision_place",
+        }
         await sql_exec(
             engine,
             "UPDATE product SET decision_reason = :r, decision_target_price = :p, "
-            "decision_write = :w WHERE id = :id",
+            "decision_write = :w, decision_place = :pl WHERE id = :id",
             r=decision.get("decision_reason"),
             p=decision.get("decision_target_price"),
             w=decision.get("decision_write"),
+            pl=decision.get("decision_place"),
             id=int(found),
         )
     if "last_checked_at" in extra:

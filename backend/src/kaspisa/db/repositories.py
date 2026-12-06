@@ -42,7 +42,7 @@ from kaspisa.db.models import (
     Tenant,
     User,
 )
-from kaspisa.pricing.types import PricingSettings, Strategy
+from kaspisa.pricing.types import MinReached, PricingSettings, Strategy
 from kaspisa.security import Secret, SecretCipher, SecretContext, SecretField
 
 
@@ -668,6 +668,7 @@ class ProductRepository:
         first_place_price: int | None,
         decision_reason: str | None,
         decision_target_price: int | None,
+        decision_place: int | None = None,
         checked_at: datetime,
     ) -> None:
         """Наблюдение и решение «не менять»; для решения «менять» передают `None, None`.
@@ -687,6 +688,7 @@ class ProductRepository:
                 "skipped_at": None,
                 "decision_reason": decision_reason,
                 "decision_target_price": decision_target_price,
+                "decision_place": decision_place,
                 "decision_write": None,
             },
         )
@@ -698,6 +700,7 @@ class ProductRepository:
         decision_reason: str,
         decision_target_price: int,
         decision_write: str,
+        decision_place: int | None = None,
         checked_at: datetime,
     ) -> None:
         """Решение «менять» с итогом записи цены (ADR 0020)."""
@@ -707,6 +710,7 @@ class ProductRepository:
                 "decision_reason": decision_reason,
                 "decision_target_price": decision_target_price,
                 "decision_write": decision_write,
+                "decision_place": decision_place,
                 "last_checked_at": checked_at,
             },
         )
@@ -722,6 +726,7 @@ class ProductRepository:
                 "decision_reason": None,
                 "decision_target_price": None,
                 "decision_write": None,
+                "decision_place": None,
             },
         )
 
@@ -1126,12 +1131,9 @@ def pricing_settings_for(shop: Shop, product: Product) -> PricingSettings | None
         return None
     return PricingSettings(
         strategy=Strategy(shop.strategy),
-        auto_decrease=product.auto_decrease,
-        auto_raise=product.auto_raise,
-        shop_auto_raise=shop.auto_raise_enabled,
+        min_reached=MinReached(shop.min_reached),
         min_price=product.min_price,
         max_price=product.max_price,
         step=product.step,
         own_merchant_id=shop.merchant_uid,
-        excluded_merchant_ids=frozenset(shop.excluded_merchant_ids),
     )
