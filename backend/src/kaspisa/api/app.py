@@ -174,6 +174,7 @@ def create_app(deps: ApiDeps | None = None) -> FastAPI:
         journal.router,
         events.router,
         notifications.router,
+        notifications.settings_router,
         users.router,
     ):
         app.include_router(router, responses=errors)

@@ -31,7 +31,7 @@ from kaspisa.api.telegram import (
     text_settings_deleted,
     text_test,
 )
-from kaspisa.db import TelegramTarget, TenantId, create_database
+from kaspisa.db import NotificationKind, TelegramTarget, TenantId, create_database
 from kaspisa.security import KeyRing, Secret, SecretCipher
 
 T = "123456789:" + "A" * 35
@@ -131,7 +131,7 @@ async def test_send_and_deliver_outcomes(
             assert err.__cause__ is None
             assert err.__context__ is None
         tenant_id = await tenant_with_telegram(deps)
-        assert await notifier.deliver(tenant_id, "x") == delivery
+        assert await notifier.deliver(tenant_id, NotificationKind.BOT_HALTED, "x") == delivery
     assert route.call_count == 2
 
 
@@ -149,7 +149,7 @@ async def test_deliver_log_has_no_token(
     caplog.set_level(logging.DEBUG)
     with respx.mock() as mock:
         _mock(mock, outcome)
-        assert await notifier.deliver(tenant_id, "x") == delivery
+        assert await notifier.deliver(tenant_id, NotificationKind.BOT_HALTED, "x") == delivery
     assert T not in caplog.text
     assert all(record.exc_info is None for record in caplog.records)
     failed = [r.getMessage() for r in caplog.records if "telegram_send_failed" in r.getMessage()]
@@ -205,16 +205,16 @@ async def test_notify_does_not_wait_and_drain_cancels(
     caplog.set_level(logging.DEBUG)
     with respx.mock(assert_all_called=False) as mock:
         mock.post(URL).mock(side_effect=hang)
-        notifier.notify(tenant_id, "x")
+        notifier.notify(tenant_id, NotificationKind.BOT_HALTED, "x")
         await asyncio.wait_for(started.wait(), timeout=5)  # запрос ушёл, ответа нет
         assert len(notifier._tasks) == 1
         await notifier.drain(timeout=0.1)
         assert not notifier._tasks
 
         monkeypatch.setattr(telegram, "MAX_PENDING", 2)
-        notifier.notify(tenant_id, "1")
-        notifier.notify(tenant_id, "2")
-        notifier.notify(tenant_id, "3")
+        notifier.notify(tenant_id, NotificationKind.BOT_HALTED, "1")
+        notifier.notify(tenant_id, NotificationKind.BOT_HALTED, "2")
+        notifier.notify(tenant_id, NotificationKind.BOT_HALTED, "3")
         assert len(notifier._tasks) == 2
         assert f"telegram_queue_full tenant={tenant_id}" in caplog.text
         await notifier.drain(timeout=0.1)
@@ -234,7 +234,8 @@ async def test_no_settings_and_unreadable_token(
         await system.commit()
     with respx.mock(assert_all_called=False) as mock:
         route = mock.post(URL).respond(200)
-        assert await notifier.deliver(TenantId(bare.id), "x") == "no_settings"
+        bare_id = TenantId(bare.id)
+        assert await notifier.deliver(bare_id, NotificationKind.BOT_HALTED, "x") == "no_settings"
         assert route.call_count == 0
         assert "telegram" not in caplog.text
 
@@ -244,7 +245,7 @@ async def test_no_settings_and_unreadable_token(
         )
         other = Notifier(foreign_db)
         try:
-            assert await other.deliver(tenant_id, "x") == "final"
+            assert await other.deliver(tenant_id, NotificationKind.BOT_HALTED, "x") == "final"
         finally:
             await other.aclose()
             await foreign_db.dispose()

@@ -94,8 +94,8 @@ def test_upgrade_downgrade_upgrade_on_clean_database() -> None:
         command.upgrade(config, "head")
         assert _tables(url) >= TABLES
         assert "forbid_tenant_change" in _leftovers(url)["functions"]
-        # и `owner_event` (ADR 0024), `telegram_settings` (ADR 0025)
-        assert len(_leftovers(url)["triggers"]) == 7
+        # и `owner_event` (ADR 0024), `telegram_settings` (ADR 0025), `notification_setting`
+        assert len(_leftovers(url)["triggers"]) == 8
 
         command.downgrade(config, "base")
         assert _tables(url) == {"alembic_version"}

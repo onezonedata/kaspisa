@@ -439,6 +439,9 @@ ROUTES: list[RouteSpec] = [
     ),
     RouteSpec("DELETE", "/api/notifications/telegram"),
     RouteSpec("POST", "/api/notifications/telegram/test"),
+    # Выбор уведомлений (ADR 0044).
+    RouteSpec("GET", "/api/notifications/settings"),
+    RouteSpec("PUT", "/api/notifications/settings", {"settings": {"bot_halted": False}}),
     # Пользователи (ADR 0039). `{user_id}` подставляется тестом.
     RouteSpec("GET", "/api/users"),
     RouteSpec("POST", "/api/users", {"email": "staff@example.com"}),

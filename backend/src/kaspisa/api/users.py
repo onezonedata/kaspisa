@@ -12,13 +12,13 @@ import uuid
 
 from fastapi import APIRouter, Request, Response
 
-from kaspisa.api.auth import client_ip
 from kaspisa.api.deps import (
     RESET_TOKEN_TTL_SECONDS,
     USERS_ADD_LIMIT,
     USERS_ADD_WINDOW_SECONDS,
     AdminPrincipal,
     Deps,
+    client_ip,
 )
 from kaspisa.api.errors import ApiError
 from kaspisa.api.guard import ensure_password_confirmed
@@ -26,7 +26,7 @@ from kaspisa.api.notifications import notify_owner
 from kaspisa.api.passwords import hash_password_async
 from kaspisa.api.schemas import UserAddedOut, UserAddIn, UserAdminOut
 from kaspisa.api.telegram import text_user_added, text_user_removed
-from kaspisa.db import EmailTakenError, OwnerEventKind, User
+from kaspisa.db import EmailTakenError, NotificationKind, OwnerEventKind, User
 
 router = APIRouter(prefix="/api/users")
 
@@ -73,7 +73,9 @@ async def add_user(
         token = await deps.state.put_reset_token(user.id, principal.tenant_id)
         await scope.commit()
         added = _out(user)
-    notify_owner(deps, principal.tenant_id, text_user_added(added.email))
+    notify_owner(
+        deps, principal.tenant_id, NotificationKind.USER_ADDED, text_user_added(added.email)
+    )
     return UserAddedOut(user=added, reset_token=token, expires_in_seconds=RESET_TOKEN_TTL_SECONDS)
 
 
@@ -99,7 +101,7 @@ async def delete_user(
             old_value=email,
         )
         await scope.commit()
-    notify_owner(deps, principal.tenant_id, text_user_removed(email))
+    notify_owner(deps, principal.tenant_id, NotificationKind.USER_REMOVED, text_user_removed(email))
     # Отзыв после commit; главная защита - проверка пользователя в `current_principal`.
     await deps.state.revoke_user_sessions(user_id)
     return Response(status_code=204)

@@ -14,6 +14,7 @@ import { fill, t } from "@/i18n";
 import { useLoad } from "@/lib/use-load";
 import { BusyButton } from "./BusyButton";
 import { ErrorMessage } from "./ErrorMessage";
+import { NotifyChoiceCard } from "./NotifyChoiceCard";
 import { PasswordConfirm } from "./PasswordConfirm";
 import { useIsAdmin } from "./shell-shop";
 
@@ -184,6 +185,7 @@ export function NotificationsPage() {
       <ErrorMessage error={error} />
       {data === null && loading ? <p>{t.ui.loading}</p> : null}
       {data !== null ? <TelegramForm settings={data} onSettings={setData} /> : null}
+      {data !== null ? <NotifyChoiceCard key={String(data.token_set)} configured={data.token_set} /> : null}
     </main>
   );
 }

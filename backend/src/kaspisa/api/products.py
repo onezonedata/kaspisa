@@ -18,8 +18,7 @@ from typing import Annotated, NamedTuple, cast
 from fastapi import APIRouter, Path, Query, Request
 
 from kaspisa.api import deps as api_deps
-from kaspisa.api.auth import client_ip
-from kaspisa.api.deps import PAGE_MAX, ApiDeps, CurrentPrincipal, Deps, Principal
+from kaspisa.api.deps import PAGE_MAX, ApiDeps, CurrentPrincipal, Deps, Principal, client_ip
 from kaspisa.api.errors import ApiError
 from kaspisa.api.guard import (
     bulk_is_dangerous,
@@ -45,6 +44,7 @@ from kaspisa.db import (
     DEFAULT_CITY_ID,
     BotMode,
     ConstraintViolationError,
+    NotificationKind,
     OwnerEventKind,
     Product,
     StaleStateError,
@@ -470,6 +470,7 @@ async def update_product(
             notify_owner(
                 deps,
                 principal.tenant_id,
+                NotificationKind.MIN_PRICE_LOWERED,
                 text_min_lowered(
                     shop.merchant_uid if shop else None, product.sku, bounds[0], new_bounds[0]
                 ),

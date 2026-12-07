@@ -185,6 +185,11 @@ describe("словарь этапа 8 (Т33)", () => {
     "bounds_changed",
     "user_added",
     "user_removed",
+    "shop_settings_changed",
+    "shop_credentials_changed",
+    "notifications_changed",
+    "shop_added",
+    "shop_removed",
   ])(
     "есть текст события %s",
     (kind) => {
@@ -197,6 +202,7 @@ describe("словарь этапа 8 (Т33)", () => {
       "liveConfirm", "liveConfirmServerBlocked", "leftLiveNotice", "bannerServerDryRun",
       "bannerWorkerSilent", "passwordTitle", "passwordConfirm", "passwordCancel",
       "passwordLockedHint", "eventsTitle", "eventsLink", "eventsEmpty",
+      "eventsKindLabel", "eventsKindAll", "eventsEmptyKind", "eventsMore", "eventsMoreBusy",
     ] as const) {
       expect(t.ui[key]).not.toBe("");
     }
@@ -241,6 +247,39 @@ describe("словарь этапа 11 (Т20)", () => {
     for (const key of keys) expect(t.ui[key]).not.toBe("");
     expect(t.ui.colSelect).toBe("Выбор");
     expect(t.connectOutcome.connected).toContain("Каталог загрузится автоматически");
+  });
+});
+
+describe("словарь этапа 28 (Т50)", () => {
+  it.each([
+    "new_device", "min_price_lowered", "bot_live", "user_added", "user_removed", "shop_added_removed",
+    "bot_halted", "new_version", "stock_reset",
+  ])("у уведомления %s есть название и пояснение", (kind) => {
+    expect(codeText(t.notifyKind, kind)).not.toContain(t.common.unknownCode);
+    expect(codeText(t.notifyHint, kind)).not.toContain(t.common.unknownCode);
+    expect(t.notifyKind[kind as keyof typeof t.notifyKind]).not.toBe("");
+  });
+
+  it.each(["account", "service", "kaspi"])("у группы %s есть заголовок", (group) => {
+    expect(codeText(t.notifyGroup, group)).not.toContain(t.common.unknownCode);
+  });
+
+  it.each(["strategy", "min_reached", "city_id", "default_step"])("у поля магазина %s есть название", (field) => {
+    expect(codeText(t.shopField, field)).not.toContain(t.common.unknownCode);
+  });
+
+  it("есть «включено» и «выключено», текст конфликта и ключи ui карточки", () => {
+    expect(codeText(t.onOff, "on")).toBe("включено");
+    expect(codeText(t.onOff, "off")).toBe("выключено");
+    expect(t.errors.notify_settings_conflict).toBe(
+      "Настройки уведомлений изменили в другом окне. Проверьте их и сохраните ещё раз",
+    );
+    for (const key of [
+      "notifyTitle", "notifyHint", "notifyConfigureFirst", "notifyPasswordHint", "notifyAlways",
+      "notifyAllOn", "notifyAllOff", "notifyTelegramTitle", "notifyTelegramHint", "eventChange",
+    ] as const) {
+      expect(t.ui[key], key).not.toBe("");
+    }
   });
 });
 

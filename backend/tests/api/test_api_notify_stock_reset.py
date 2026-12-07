@@ -45,7 +45,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from kaspisa.api import ApiDeps
 from kaspisa.api.notifications import notify_stock_resets
 from kaspisa.api.telegram import text_stock_reset
-from kaspisa.db import NO_SHOP, TenantId
+from kaspisa.db import NO_SHOP, NotificationKind, TenantId
 from kaspisa.security import KeyRing, Secret, SecretCipher, SecretContext, SecretField
 from kaspisa.worker.confirm import untrack_stock_reset
 
@@ -328,14 +328,16 @@ async def test_reset_during_send_is_not_lost(
     notifier = notifier_of(deps)
     real = notifier.deliver
 
-    async def racing(tenant_id: TenantId, message: str) -> Any:
+    async def racing(
+        tenant_id: TenantId, kind: NotificationKind, message: str, **extra: Any
+    ) -> Any:
         await sql_exec(
             raw_engine,
             "UPDATE product SET stock_reset_at = :a, stock_reset_points = 'PP2' WHERE id = :i",
             a=later,
             i=pid,
         )
-        return await real(tenant_id, message)
+        return await real(tenant_id, kind, message, **extra)
 
     with respx.mock(assert_all_called=False) as mock:
         mock.post(url_of(T)).respond(200)

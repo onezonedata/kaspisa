@@ -4,6 +4,7 @@ import type {
   BotMode,
   ConnectResult,
   MinReached,
+  NotificationKind,
   OwnerEventKind,
   Strategy,
   SyncResult,
@@ -24,7 +25,8 @@ type ErrorCode =
   | "telegram_not_configured" | "telegram_token_required" | "telegram_token_invalid"
   | "telegram_chat_invalid" | "telegram_unavailable" | "telegram_token_unreadable"
   | "price_read_too_early" | "kaspi_busy" | "kaspi_unavailable"
-  | "price_read_in_progress" | "admin_required" | "email_taken" | "cannot_delete_self";
+  | "price_read_in_progress" | "admin_required" | "email_taken" | "cannot_delete_self"
+  | "notify_settings_conflict";
 
 type FieldPath =
   | "body.email" | "body.password" | "body.new_password" | "body.token" | "body.login"
@@ -158,6 +160,11 @@ export interface UiMessages {
   eventsTitle: string;
   eventsLink: string;
   eventsEmpty: string;
+  eventsEmptyKind: string;
+  eventsKindLabel: string;
+  eventsKindAll: string;
+  eventsMore: string;
+  eventsMoreBusy: string;
   eventsToShops: string;
   colEventTime: string;
   colEventKind: string;
@@ -306,6 +313,17 @@ export interface UiMessages {
   tgDisable: string;
   tgDisabling: string;
   tgAdminOnly: string;
+  // Выбор уведомлений и журнал настроек (этап 28)
+  notifyTitle: string;
+  notifyHint: string;
+  notifyConfigureFirst: string;
+  notifyPasswordHint: string;
+  notifyAlways: string;
+  notifyAllOn: string;
+  notifyAllOff: string;
+  notifyTelegramTitle: string;
+  notifyTelegramHint: string;
+  eventChange: string;
   usersLink: string;
   usersTitle: string;
   userAdminBadge: string;
@@ -353,6 +371,11 @@ export interface Messages {
   write: Keys<WriteCode>;
   botMode: Record<BotMode, string>;
   ownerEvent: Record<OwnerEventKind, string>;
+  notifyKind: Record<NotificationKind, string>;
+  notifyHint: Record<NotificationKind, string>;
+  notifyGroup: Keys<"account" | "service" | "kaspi">;
+  shopField: Keys<"strategy" | "min_reached" | "city_id" | "default_step">;
+  onOff: Keys<"on" | "off">;
   reason: Keys<ReasonCode>;
   pendingStatus: Keys<"sending" | "receipt" | "unknown" | "confirmed" | "expired">;
   strategy: Record<Strategy, string>;

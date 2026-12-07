@@ -28,6 +28,8 @@ from kaspisa.db.base import TenantId
 from kaspisa.db.errors import NotFoundError, StaleStateError, run_guarded
 from kaspisa.db.models import (
     DEFAULT_CITY_ID,
+    NotificationKind,
+    NotificationSetting,
     OwnerEvent,
     OwnerEventKind,
     PriceChange,
@@ -1062,7 +1064,55 @@ class PriceWriteRepository:
         return (await self._session.execute(stmt)).scalar_one()
 
 
-_SHOP_EVENTS = frozenset({OwnerEventKind.BOT_MODE_CHANGED, OwnerEventKind.BOUNDS_CHANGED})
+_SHOP_EVENTS = frozenset(
+    {
+        OwnerEventKind.BOT_MODE_CHANGED,
+        OwnerEventKind.BOUNDS_CHANGED,
+        OwnerEventKind.SHOP_SETTINGS_CHANGED,
+        OwnerEventKind.SHOP_CREDENTIALS_CHANGED,
+        OwnerEventKind.SHOP_ADDED,
+        OwnerEventKind.SHOP_REMOVED,
+    }
+)
+
+
+class NotificationSettingRepository:
+    """Выбор уведомлений арендатора (ADR 0044): нет строки - вид включён."""
+
+    def __init__(self, session: AsyncSession, tenant_id: TenantId) -> None:
+        self._session = session
+        self._tenant_id = tenant_id
+
+    async def get(self, kind: NotificationKind) -> NotificationSetting | None:
+        stmt = select(NotificationSetting).where(
+            NotificationSetting.tenant_id == self._tenant_id,
+            NotificationSetting.kind == kind.value,
+        )
+        # upsert идёт мимо карты объектов сессии: строка перечитывается из базы
+        stmt = stmt.execution_options(populate_existing=True)
+        return (await self._session.execute(stmt)).scalar_one_or_none()
+
+    async def all(self) -> dict[NotificationKind, NotificationSetting]:
+        """Строки арендатора; виды, неизвестные коду (после отката версии), пропускаются."""
+        stmt = (
+            select(NotificationSetting)
+            .where(NotificationSetting.tenant_id == self._tenant_id)
+            .execution_options(populate_existing=True)
+        )
+        known = {k.value: k for k in NotificationKind}
+        rows = (await self._session.execute(stmt)).scalars().all()
+        return {known[row.kind]: row for row in rows if row.kind in known}
+
+    async def set(self, kind: NotificationKind, enabled: bool, changed_at: datetime) -> None:
+        """Создаёт или меняет строку вида; `changed_at` задаёт вызывающий (часы API)."""
+        stmt = pg_insert(NotificationSetting).values(
+            tenant_id=self._tenant_id, kind=kind.value, enabled=enabled, changed_at=changed_at
+        )
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[NotificationSetting.tenant_id, NotificationSetting.kind],
+            set_={"enabled": enabled, "changed_at": changed_at},
+        )
+        await run_guarded(self._session, lambda: self._session.execute(stmt))
 
 
 class OwnerEventRepository:
@@ -1082,8 +1132,11 @@ class OwnerEventRepository:
         sku: str | None = None,
         old_value: str | None = None,
         new_value: str | None = None,
+        changes: Sequence[Mapping[str, str | None]] | None = None,
     ) -> OwnerEvent:
-        """`tenant_id` ставит репозиторий. `shop_id` обязателен для смены режима и границ.
+        """`tenant_id` ставит репозиторий. `shop_id` обязателен для событий магазина.
+
+        `changes` - изменения «поле, было, стало» строками-кодами (ADR 0044), без секретов.
 
         Адрес автора (`user_email`) записывается снимком подзапросом в том же `INSERT`; автор из
         другого арендатора или несуществующий даёт NULL, и вставку отвергает `NOT NULL`.
@@ -1105,6 +1158,7 @@ class OwnerEventRepository:
             sku=sku,
             old_value=old_value,
             new_value=new_value,
+            changes=[dict(change) for change in changes] if changes is not None else None,
         )
         self._session.add(event)
         await run_guarded(self._session, self._session.flush)
@@ -1112,13 +1166,39 @@ class OwnerEventRepository:
         await self._session.refresh(event, ["user_email"])
         return event
 
-    async def list_recent(self, limit: int) -> Sequence[OwnerEvent]:
-        stmt = (
-            select(OwnerEvent)
-            .where(OwnerEvent.tenant_id == self._tenant_id)
-            .order_by(OwnerEvent.created_at.desc(), OwnerEvent.id.desc())
-            .limit(limit)
-        )
+    async def list_recent(
+        self,
+        limit: int,
+        *,
+        kind: OwnerEventKind | None = None,
+        before_id: int | None = None,
+    ) -> Sequence[OwnerEvent]:
+        """Страница журнала: новые сверху, при равном времени больший `id` раньше.
+
+        `kind` - только события этого вида; `before_id` - события строго старше события-курсора.
+        Время курсора читается по `id` в пределах арендатора: чужой или несуществующий курсор
+        даёт пустую страницу (ADR 0046).
+        """
+        stmt = select(OwnerEvent).where(OwnerEvent.tenant_id == self._tenant_id)
+        if kind is not None:
+            stmt = stmt.where(OwnerEvent.kind == kind.value)
+        if before_id is not None:
+            cursor_time = (
+                await self._session.execute(
+                    select(OwnerEvent.created_at).where(
+                        OwnerEvent.tenant_id == self._tenant_id, OwnerEvent.id == before_id
+                    )
+                )
+            ).scalar_one_or_none()
+            if cursor_time is None:
+                return []
+            stmt = stmt.where(
+                or_(
+                    OwnerEvent.created_at < cursor_time,
+                    and_(OwnerEvent.created_at == cursor_time, OwnerEvent.id < before_id),
+                )
+            )
+        stmt = stmt.order_by(OwnerEvent.created_at.desc(), OwnerEvent.id.desc()).limit(limit)
         return (await self._session.execute(stmt)).scalars().all()
 
 

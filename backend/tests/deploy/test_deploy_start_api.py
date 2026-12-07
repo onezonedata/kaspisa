@@ -13,7 +13,7 @@ from deploy_testing import START_API, write_stub
 from fastapi import FastAPI, Request
 from uvicorn.main import main as uvicorn_cli
 
-from kaspisa.api.auth import client_ip
+from kaspisa.api.deps import client_ip
 
 SUBNET = "172.29.247.0/29"
 

@@ -58,6 +58,10 @@ export class FakeApi {
   shops: Shop[] = [];
   products: Product[] = [];
   priceChanges: PriceChange[] = [];
+  /** Настройки Telegram (GET /notifications/telegram); по умолчанию не настроен. */
+  telegram: { token_set: boolean; chat_id: string | null } = { token_set: false, chat_id: null };
+  /** Выбор уведомлений (GET /notifications/settings); пустой — всё включено. */
+  notifySettings: Record<string, boolean> = {};
   /** Открытые записи цены по id товара; `outside_bounds` считается по формуле сервера. */
   pendingWrites = new Map<number, PendingWrite>();
   /** Если задан, загрузка каталога ждёт его разрешения (тест держит ответ). */
@@ -144,7 +148,10 @@ export class FakeApi {
 
     if (method === "GET" && path === "/events") return json(route, 200, []);
     if (method === "GET" && path === "/notifications/telegram") {
-      return json(route, 200, { token_set: false, chat_id: null });
+      return json(route, 200, this.telegram);
+    }
+    if (method === "GET" && path === "/notifications/settings") {
+      return json(route, 200, { settings: this.notifySettings });
     }
 
     const shop = this.shopRoute(route, method, path);

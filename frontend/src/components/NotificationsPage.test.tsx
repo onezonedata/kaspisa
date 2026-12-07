@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Activity } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -22,6 +22,9 @@ beforeEach(() => {
   fetchMock.mockImplementation((url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     if (url === "/api/auth/confirm-password") return Promise.resolve(emptyResponse(204));
+    if (url === "/api/notifications/settings") {
+      return Promise.resolve(jsonResponse(200, { settings: { new_device: true, bot_halted: false } }));
+    }
     if (method === "GET") return Promise.resolve(jsonResponse(200, settings));
     const next = queue.shift();
     if (next !== undefined) return Promise.resolve(next);
@@ -59,6 +62,9 @@ async function loaded(initial = settings) {
 const tokenField = () => screen.getByLabelText(t.ui.tgTokenLabel);
 const chatField = () => screen.getByLabelText(t.ui.tgChatLabel);
 const button = (name: string) => screen.getByRole("button", { name });
+/** «Сохранить» формы токена: у карточки «О чём сообщать» своя кнопка с тем же названием. */
+const saveToken = () =>
+  within(tokenField().closest("form") as HTMLElement).getByRole("button", { name: t.ui.save });
 
 describe("NotificationsPage: атрибуты полей против автозаполнения (Т41)", () => {
   it("токен — new-password; chat id — без inputmode, off, имя и id telegram-chat", async () => {
@@ -86,7 +92,8 @@ describe("NotificationsPage: обычный пользователь (Т40)", ()
       </ShellUserProvider>,
     );
     expect(await screen.findByText(fill(t.ui.tgStatusOn, { chat_id: "42" }))).toBeInTheDocument();
-    expect(screen.getByText(t.ui.tgAdminOnly)).toBeInTheDocument();
+    // Пояснение есть и у формы токена, и у карточки «О чём сообщать».
+    expect(screen.getAllByText(t.ui.tgAdminOnly).length).toBeGreaterThan(0);
     expect(screen.queryByLabelText(t.ui.tgTokenLabel)).toBeNull();
     expect(screen.queryByLabelText(t.ui.tgChatLabel)).toBeNull();
     expect(screen.queryByRole("button", { name: t.ui.tgDisable })).toBeNull();
@@ -121,12 +128,34 @@ describe("NotificationsPage: состояния (Т38)", () => {
   });
 });
 
+describe("NotificationsPage: карточка «О чём сообщать» (Т42)", () => {
+  it("пока токена нет — неактивна; после сохранения токена становится активной без перезагрузки", async () => {
+    await loaded();
+    await screen.findByText(t.ui.notifyConfigureFirst);
+    for (const s of screen.getAllByRole("switch")) expect(s).toBeDisabled();
+    fireEvent.change(tokenField(), { target: { value: TOKEN } });
+    fireEvent.change(chatField(), { target: { value: "42" } });
+    fireEvent.click(saveToken());
+    await waitFor(() => expect(screen.queryByText(t.ui.notifyConfigureFirst)).toBeNull());
+    await waitFor(() => {
+      for (const s of screen.getAllByRole("switch")) expect(s).toBeEnabled();
+    });
+  });
+
+  it("карточка стоит под карточкой токена", async () => {
+    await loaded({ token_set: true, chat_id: "42" });
+    const card = await screen.findByRole("heading", { name: t.ui.notifyTitle });
+    const form = tokenField().closest("section") as HTMLElement;
+    expect(form.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
 describe("NotificationsPage: сохранение (Т39)", () => {
   it("отправляет токен и chat id; после 200 поле токена пусто", async () => {
     await loaded();
     fireEvent.change(tokenField(), { target: { value: TOKEN } });
     fireEvent.change(chatField(), { target: { value: "42" } });
-    fireEvent.click(button(t.ui.save));
+    fireEvent.click(saveToken());
     await screen.findByText(fill(t.ui.tgStatusOn, { chat_id: "42" }));
     const [put] = callIndexes("PUT");
     expect(sentBody(fetchMock, put)).toEqual({ token: TOKEN, chat_id: "42" });
@@ -137,7 +166,7 @@ describe("NotificationsPage: сохранение (Т39)", () => {
     await loaded();
     fireEvent.change(tokenField(), { target: { value: TOKEN } });
     fireEvent.change(chatField(), { target: { value: "-1001234567890" } });
-    fireEvent.click(button(t.ui.save));
+    fireEvent.click(saveToken());
     await screen.findByText(fill(t.ui.tgStatusOn, { chat_id: "-1001234567890" }));
     const [put] = callIndexes("PUT");
     expect(sentBody(fetchMock, put)).toEqual({ token: TOKEN, chat_id: "-1001234567890" });
@@ -148,7 +177,7 @@ describe("NotificationsPage: сохранение (Т39)", () => {
     queue.push(jsonResponse(422, { code: "validation_error", fields: ["body.token"] }));
     fireEvent.change(tokenField(), { target: { value: "bad" } });
     fireEvent.change(chatField(), { target: { value: "42" } });
-    fireEvent.click(button(t.ui.save));
+    fireEvent.click(saveToken());
     await screen.findByRole("alert");
     expect(tokenField()).toHaveValue("");
   });
@@ -156,7 +185,7 @@ describe("NotificationsPage: сохранение (Т39)", () => {
   it("при сохранённых настройках пустой токен не отправляется", async () => {
     await loaded({ token_set: true, chat_id: "42" });
     fireEvent.change(chatField(), { target: { value: "43" } });
-    fireEvent.click(button(t.ui.save));
+    fireEvent.click(saveToken());
     await screen.findByText(fill(t.ui.tgStatusOn, { chat_id: "43" }));
     const [put] = callIndexes("PUT");
     const body = sentBody(fetchMock, put);
@@ -177,7 +206,7 @@ describe("NotificationsPage: повторный пароль (Т40)", () => {
     await loaded({ token_set: true, chat_id: "42" });
     queue.push(needPassword());
     fireEvent.change(chatField(), { target: { value: "43" } });
-    fireEvent.click(button(t.ui.save));
+    fireEvent.click(saveToken());
     await screen.findByText(t.ui.passwordTitle);
     expect(writes()).toHaveLength(1);
     await confirm();
@@ -248,6 +277,12 @@ describe("NotificationsPage: отключение (Т42)", () => {
     await screen.findByText(t.ui.tgStatusOff);
     expect(writes()).toEqual([["DELETE", URL]]);
     expect(chatField()).toHaveValue("");
+    // Т69: выбор сохранён, карточка неактивна.
+    const halted = await screen.findByRole("switch", { name: t.notifyKind.bot_halted });
+    await waitFor(() => expect(halted).toBeDisabled());
+    expect(halted).not.toBeChecked();
+    expect(screen.getByRole("switch", { name: t.notifyKind.new_device })).toBeChecked();
+    expect(screen.getByText(t.ui.notifyConfigureFirst)).toBeInTheDocument();
   });
 });
 

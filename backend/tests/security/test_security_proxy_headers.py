@@ -9,7 +9,7 @@ import uvicorn
 from fastapi import FastAPI, Request
 from uvicorn.main import main as uvicorn_cli
 
-from kaspisa.api.auth import client_ip
+from kaspisa.api.deps import client_ip
 
 _MAKEFILE = Path(__file__).resolve().parents[3] / "Makefile"
 

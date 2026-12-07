@@ -9,12 +9,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
+from datetime import datetime
 from typing import Literal
 
 import httpx
 
-from kaspisa.db import Database, TelegramTarget, TenantId
+from kaspisa.db import Database, NotificationKind, TelegramTarget, TenantId
 from kaspisa.security import DecryptionError
 
 logger = logging.getLogger("kaspisa.api")
@@ -29,7 +30,7 @@ MAX_PENDING = 100  # предел фоновых задач из запросо�
 DRAIN_SECONDS = 5  # ожидание задач при остановке
 
 Reason = Literal["unauthorized", "rejected", "unavailable", "timeout"]
-Delivery = Literal["sent", "no_settings", "final", "retry"]
+Delivery = Literal["sent", "no_settings", "disabled", "final", "retry"]
 
 _TOKEN_IN_URL = re.compile(r"/bot[0-9]+:[A-Za-z0-9_-]+")
 
@@ -111,11 +112,25 @@ class Notifier:
         """Одна отправка; поднимает `TelegramError`."""
         await send_message(self._client, target, text)
 
-    async def deliver(self, tenant_id: TenantId, text: str) -> Delivery:
-        """Читает настройки арендатора и отправляет; исключений не поднимает."""
+    async def deliver(
+        self,
+        tenant_id: TenantId,
+        kind: NotificationKind,
+        text: str,
+        *,
+        occurred_at: datetime | None = None,
+    ) -> Delivery:
+        """Читает настройки арендатора и выбор вида и отправляет; исключений не поднимает.
+
+        Единственное место, где при отправке читается выбор уведомлений (ADR 0044).
+        `"disabled"`: вид выключен или событие случилось не позже включения (`occurred_at` не
+        позже `changed_at` строки); запроса в Telegram нет. Событие без времени (`None`)
+        происходит в момент вызова и границей не отсекается.
+        """
         try:
             async with self._database.tenant(tenant_id) as scope:
                 target = await scope.telegram.get_target()
+                choice = await scope.notification_settings.get(kind)
         except DecryptionError:
             logger.warning("telegram_token_unreadable tenant=%s", tenant_id)
             return "final"
@@ -124,6 +139,10 @@ class Notifier:
             return "retry"
         if target is None:
             return "no_settings"
+        if choice is not None and (
+            not choice.enabled or (occurred_at is not None and occurred_at <= choice.changed_at)
+        ):
+            return "disabled"
         error: TelegramError | None = None
         try:
             await self.send(target, text)
@@ -153,9 +172,9 @@ class Notifier:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    def notify(self, tenant_id: TenantId, text: str) -> None:
+    def notify(self, tenant_id: TenantId, kind: NotificationKind, text: str) -> None:
         """Фоновая попытка: возвращается сразу, исход пишется только в журнал."""
-        self._spawn(lambda: self.deliver(tenant_id, text), tenant=f" tenant={tenant_id}")
+        self._spawn(lambda: self.deliver(tenant_id, kind, text), tenant=f" tenant={tenant_id}")
 
     def notify_target(
         self, target: TelegramTarget, text: str, *, tenant_id: TenantId | None = None
@@ -295,6 +314,45 @@ def text_user_added(email: str) -> str:
 def text_user_removed(email: str) -> str:
     return (
         f"kaspisa: из учётной записи удалён пользователь {_cut(_clean(email), 100)}. "
+        f"{_NOT_YOU_SESSIONS} и смените пароль."
+    )
+
+
+_KIND_TITLES: dict[NotificationKind, str] = {
+    NotificationKind.NEW_DEVICE: "Вход с нового устройства",
+    NotificationKind.MIN_PRICE_LOWERED: "Снижена или задана минимальная цена",
+    NotificationKind.BOT_LIVE: "Бот переведён в режим «Работает»",
+    NotificationKind.USER_ADDED: "Добавлен пользователь",
+    NotificationKind.USER_REMOVED: "Удалён пользователь",
+    NotificationKind.SHOP_ADDED_REMOVED: "Добавлен или удалён магазин",
+    NotificationKind.BOT_HALTED: "Бот остановлен",
+    NotificationKind.NEW_VERSION: "Вышла новая версия",
+    NotificationKind.STOCK_RESET: "Товар выключен: Kaspi сбросил остаток",
+}
+
+
+def text_notifications_disabled(kinds: Sequence[NotificationKind]) -> str:
+    """Сообщение о выключенных уведомлениях: названия видов, секретов нет по построению."""
+    names = ", ".join(f"«{_KIND_TITLES[kind]}»" for kind in kinds)
+    return f"kaspisa: выключены уведомления: {names}. {_NOT_YOU_SESSIONS} и смените пароль."
+
+
+def text_disabled_list(kinds: Sequence[NotificationKind]) -> str:
+    """Список выключенных уведомлений для нового чата (ADR 0046): названия видов, секретов нет."""
+    names = ", ".join(f"«{_KIND_TITLES[kind]}»" for kind in kinds)
+    return (
+        f"kaspisa: настройки Telegram сохранены. Сейчас выключены уведомления: {names}. "
+        f"Включить их можно на странице «Уведомления». {_NOT_YOU_SESSIONS} и смените пароль."
+    )
+
+
+def text_shop_added() -> str:
+    return f"kaspisa: в учётную запись добавлен магазин. {_NOT_YOU_SESSIONS} и смените пароль."
+
+
+def text_shop_removed(merchant_uid: str | None) -> str:
+    return (
+        f"kaspisa: магазин {_shop(merchant_uid)} удалён из учётной записи. "
         f"{_NOT_YOU_SESSIONS} и смените пароль."
     )
 

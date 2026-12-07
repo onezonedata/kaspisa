@@ -780,6 +780,43 @@ form.card > button,
   gap: var(--space-2);
 }
 
+/* Список уведомлений: без маркеров; переключатель рядом с названием, пояснение мелко под ним. */
+ul.notify-list {
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.notify-list li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.notify-list li:last-child {
+  border-bottom: 0;
+}
+
+.notify-list label.check {
+  align-self: flex-start;
+}
+
+.notify-list small {
+  font-size: var(--fs-sm);
+}
+
+.notify-list .notify-title {
+  margin: 0;
+}
+
+.notify-list em {
+  margin-left: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
 /* Вертикальная стопка с отступами; кнопки не растягиваются, таблица занимает всю ширину. */
 .stack {
   display: flex;

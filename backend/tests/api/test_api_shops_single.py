@@ -8,6 +8,7 @@ import httpx
 from api_testing import (
     KASPI_LOGIN,
     KASPI_PASSWORD,
+    SERVICE_PASSWORD,
     api_cipher,
     api_database_url,
     code_required,
@@ -26,9 +27,11 @@ from api_testing import (
     sql_scalar,
     tenant_of,
 )
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from kaspisa.api import ApiDeps
+from kaspisa.api.deps import SESSION_COOKIE
 from kaspisa.db import ShopRepository
 
 __all__ = [
@@ -225,13 +228,39 @@ async def test_anonymous_post_gives_401_not_409(deps: ApiDeps, raw_engine: Async
 
 
 async def test_shop_can_be_added_again_after_delete(deps: ApiDeps, raw_engine: AsyncEngine) -> None:
-    """Смена магазина: удалить текущий и добавить новый."""
+    """Смена магазина: удалить текущий и добавить новый; Т73: журнал без доступов Kaspi."""
     client = await signed_in(deps)
     tenant = await tenant_of(raw_engine, "a@example.com")
-    shop_id = await seed_shop(deps, raw_engine, tenant)
+    first_login, first_password = "login-one-91ac@shop.kz", "PASS-ONE-91ac"
+    second_login, second_password = "login-two-91ac@shop.kz", "PASS-TWO-91ac"
 
+    first = await client.post("/api/shops", json={"login": first_login, "password": first_password})
+    assert first.status_code == 201
     assert (await client.post("/api/shops", json=BODY)).status_code == 409
-    assert (await client.delete(f"/api/shops/{shop_id}")).status_code == 204
-    assert (await client.post("/api/shops", json=BODY)).status_code == 201
+    first_id = first.json()["id"]
+    assert (await client.delete(f"/api/shops/{first_id}")).status_code == 204
+    second = await client.post(
+        "/api/shops", json={"login": second_login, "password": second_password}
+    )
+    assert second.status_code == 201
     assert (await client.post("/api/shops", json=BODY)).status_code == 409
     assert await _count(raw_engine, tenant) == 1
+
+    async with raw_engine.connect() as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT kind, shop_id::text AS shop_id, row_to_json(e)::text AS dump "
+                    "FROM owner_event e WHERE kind <> 'login' ORDER BY id"
+                )
+            )
+        ).all()
+    assert [r.kind for r in rows] == ["shop_added", "shop_removed", "shop_added"]
+    assert [r.shop_id for r in rows] == [first_id, first_id, second.json()["id"]]
+    listing = (await client.get("/api/events")).text
+    session = client.cookies.get(SESSION_COOKIE)
+    assert session
+    kaspi = (first_login, first_password, second_login, second_password)
+    for secret in (*kaspi, SERVICE_PASSWORD, session):
+        assert all(secret not in r.dump for r in rows)
+        assert secret not in listing

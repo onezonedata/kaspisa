@@ -81,6 +81,7 @@ EXPECTED_PATHS: dict[str, set[str]] = {
     "/api/version": {"GET"},
     "/api/notifications/telegram": {"GET", "PUT", "DELETE"},
     "/api/notifications/telegram/test": {"POST"},
+    "/api/notifications/settings": {"GET", "PUT"},
     "/api/users": {"GET", "POST"},
     "/api/users/{user_id}": {"DELETE"},
 }
@@ -193,6 +194,15 @@ async def test_secrets_are_in_no_response_or_log(
         await call(client, "POST", telegram + "/test", telegram + "/test")
         await call(
             client, "PUT", telegram, telegram, json={"token": TELEGRAM_TOKEN, "chat_id": "43"}
+        )
+        notify_settings = "/api/notifications/settings"
+        await call(client, "GET", notify_settings, notify_settings)
+        await call(
+            client,
+            "PUT",
+            notify_settings,
+            notify_settings,
+            json={"settings": {"bot_halted": False}},
         )
         await call(client, "DELETE", telegram, telegram)
         assert deps.notifier is not None

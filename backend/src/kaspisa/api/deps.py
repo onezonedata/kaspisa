@@ -197,3 +197,8 @@ async def require_admin(principal: CurrentPrincipal) -> Principal:
 
 
 AdminPrincipal = Annotated[Principal, Depends(require_admin)]
+
+
+def client_ip(request: Request) -> str:
+    """Адрес клиента (за прокси - после `proxy-headers` uvicorn, этап 9)."""
+    return request.client.host if request.client else "unknown"

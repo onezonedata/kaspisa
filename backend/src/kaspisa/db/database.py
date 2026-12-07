@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import (
 from kaspisa.db.base import TenantId
 from kaspisa.db.errors import run_guarded
 from kaspisa.db.repositories import (
+    NotificationSettingRepository,
     OwnerEventRepository,
     PriceChangeRepository,
     PriceWriteRepository,
@@ -44,6 +45,7 @@ class TenantScope:
         self.price_writes = PriceWriteRepository(session, tenant_id)
         self.owner_events = OwnerEventRepository(session, tenant_id)
         self.telegram = TelegramRepository(session, tenant_id, cipher_provider)
+        self.notification_settings = NotificationSettingRepository(session, tenant_id)
 
     async def commit(self) -> None:
         await run_guarded(self._session, self._session.commit)

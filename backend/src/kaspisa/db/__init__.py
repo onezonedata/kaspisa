@@ -13,6 +13,8 @@ from kaspisa.db.errors import (
 from kaspisa.db.models import (
     DEFAULT_CITY_ID,
     BotMode,
+    NotificationKind,
+    NotificationSetting,
     OwnerEvent,
     OwnerEventKind,
     PriceChange,
@@ -30,6 +32,7 @@ from kaspisa.db.models import (
 from kaspisa.db.repositories import (
     LOGIN_HALT_REASON,
     NO_SHOP,
+    NotificationSettingRepository,
     OwnerEventRepository,
     PriceChangeRepository,
     PriceWriteRepository,
@@ -66,6 +69,9 @@ __all__ = [
     "EmailTakenError",
     "HaltNotice",
     "NotFoundError",
+    "NotificationKind",
+    "NotificationSetting",
+    "NotificationSettingRepository",
     "OwnerEvent",
     "OwnerEventKind",
     "OwnerEventRepository",

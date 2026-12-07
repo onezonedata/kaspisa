@@ -10,12 +10,13 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
     StringConstraints,
     field_validator,
     model_validator,
 )
 
-from kaspisa.db import BotMode, OwnerEventKind
+from kaspisa.db import BotMode, NotificationKind, OwnerEventKind
 from kaspisa.pricing.types import MinReached, Strategy
 
 PASSWORD_MIN = 10
@@ -105,6 +106,14 @@ class UserAddedOut(BaseModel):
     expires_in_seconds: int
 
 
+class EventChangeOut(BaseModel):
+    """Одно изменение события: поле, было, стало (строки-коды)."""
+
+    field: str
+    old: str | None
+    new: str | None
+
+
 class OwnerEventOut(BaseModel):
     """Событие журнала действий владельца: без паролей, токенов и cookie."""
 
@@ -116,7 +125,20 @@ class OwnerEventOut(BaseModel):
     sku: str | None
     old_value: str | None
     new_value: str | None
+    changes: list[EventChangeOut] | None
     created_at: datetime
+
+
+class NotificationSettingsOut(BaseModel):
+    """Выбор уведомлений: все виды этапа; А6 в выбор не входит."""
+
+    settings: dict[NotificationKind, bool]
+
+
+class NotificationSettingsIn(_In):
+    """Частичный выбор: вида, которого нет в теле, `PUT` не меняет."""
+
+    settings: dict[NotificationKind, StrictBool] = Field(min_length=1)
 
 
 class ErrorOut(BaseModel):

@@ -23,6 +23,7 @@ from kaspisa.api.deps import (
     CurrentPrincipal,
     Deps,
     Principal,
+    client_ip,
     set_session_cookie,
 )
 from kaspisa.api.errors import ApiError
@@ -34,7 +35,7 @@ from kaspisa.api.passwords import (
 )
 from kaspisa.api.schemas import LoginIn, PasswordConfirmIn, PasswordResetIn, RegisterIn, UserOut
 from kaspisa.api.telegram import text_new_device
-from kaspisa.db import EmailTakenError, OwnerEventKind, RowGoneError, TenantId
+from kaspisa.db import EmailTakenError, NotificationKind, OwnerEventKind, RowGoneError, TenantId
 
 router = APIRouter(prefix="/api/auth")
 
@@ -43,11 +44,6 @@ DEVICE_TTL_SECONDS = 34_560_000  # 400 дней - предел браузеро�
 DEVICES_MAX = 20  # известных устройств на пользователя
 DEVICE_MAX = 128  # длиннее - cookie считается отсутствующей
 USER_AGENT_MAX = 120
-
-
-def client_ip(request: Request) -> str:
-    """Адрес клиента (за прокси - после `proxy-headers` uvicorn, этап 9)."""
-    return request.client.host if request.client else "unknown"
 
 
 def _set_cookie(response: Response, deps: ApiDeps, token: str) -> None:
@@ -169,7 +165,8 @@ async def login(body: LoginIn, request: Request, response: Response, deps: Deps)
     known = await _issue_device(request, response, deps, user.id, known_only=True)
     if not known:
         browser = _clean_browser(request.headers.get("user-agent"))
-        notify_owner(deps, TenantId(user.tenant_id), text_new_device(ip, browser))
+        text = text_new_device(ip, browser)
+        notify_owner(deps, TenantId(user.tenant_id), NotificationKind.NEW_DEVICE, text)
     return UserOut(id=user.id, email=user.email, is_admin=user.is_admin)
 
 

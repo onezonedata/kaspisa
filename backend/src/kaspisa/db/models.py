@@ -58,6 +58,28 @@ class OwnerEventKind(StrEnum):
     BOUNDS_CHANGED = "bounds_changed"
     USER_ADDED = "user_added"
     USER_REMOVED = "user_removed"
+    SHOP_SETTINGS_CHANGED = "shop_settings_changed"
+    SHOP_CREDENTIALS_CHANGED = "shop_credentials_changed"
+    NOTIFICATIONS_CHANGED = "notifications_changed"
+    SHOP_ADDED = "shop_added"
+    SHOP_REMOVED = "shop_removed"
+
+
+class NotificationKind(StrEnum):
+    """Вид уведомления Telegram, который владелец может включить и выключить (ADR 0044).
+
+    В базе только код (`Text`): новые виды следующего этапа добавляются без миграции.
+    """
+
+    NEW_DEVICE = "new_device"  # А1
+    MIN_PRICE_LOWERED = "min_price_lowered"  # А2
+    BOT_LIVE = "bot_live"  # А3
+    USER_ADDED = "user_added"  # А4
+    USER_REMOVED = "user_removed"  # А5
+    SHOP_ADDED_REMOVED = "shop_added_removed"  # А7
+    BOT_HALTED = "bot_halted"  # Б1
+    NEW_VERSION = "new_version"  # Б5
+    STOCK_RESET = "stock_reset"  # В1
 
 
 class PriceChangeResult(StrEnum):
@@ -467,6 +489,9 @@ class OwnerEvent(Base):
     __tablename__ = "owner_event"
     __table_args__ = (
         CheckConstraint(_in_list("kind", OwnerEventKind), name="kind"),
+        CheckConstraint(
+            "changes IS NULL OR jsonb_typeof(changes) = 'array'", name="changes_is_array"
+        ),
         Index("ix_owner_event_tenant_id_created_at", "tenant_id", "created_at"),
     )
 
@@ -485,6 +510,10 @@ class OwnerEvent(Base):
     sku: Mapped[str | None] = mapped_column(Text)
     old_value: Mapped[str | None] = mapped_column(Text)
     new_value: Mapped[str | None] = mapped_column(Text)
+    # Массив {"field", "old", "new"} со строками-кодами; у прежних видов NULL (ADR 0044).
+    changes: Mapped[list[dict[str, str | None]] | None] = mapped_column(
+        JSONB(none_as_null=True)  # None - SQL NULL, а не JSON null
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     def __repr__(self) -> str:
@@ -512,3 +541,27 @@ class TelegramSettings(Base):
 
     def __repr__(self) -> str:
         return f"TelegramSettings(tenant_id={self.tenant_id})"
+
+
+class NotificationSetting(Base):
+    """Выбор арендатора по виду уведомления (ADR 0044): нет строки - вид включён.
+
+    `changed_at` - момент последнего перехода значения, его пишет API; по нему отправка отсекает
+    события, случившиеся не позже включения.
+    """
+
+    __tablename__ = "notification_setting"
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        ForeignKey(
+            "tenant.id", ondelete="CASCADE", name="fk_notification_setting_tenant_id_tenant"
+        ),
+        primary_key=True,
+    )
+    kind: Mapped[str] = mapped_column(Text, primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean)
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    def __repr__(self) -> str:
+        return f"NotificationSetting(tenant_id={self.tenant_id}, kind={self.kind!r})"

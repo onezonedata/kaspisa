@@ -136,9 +136,30 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Events */
+        /**
+         * List Events
+         * @description `before` - `id` события-курсора: отдаются события строго старше него.
+         */
         get: operations["list_events"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notifications/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Notify Settings */
+        get: operations["get_notify_settings"];
+        /** Put Notify Settings */
+        put: operations["put_notify_settings"];
         post?: never;
         delete?: never;
         options?: never;
@@ -615,6 +636,18 @@ export interface components {
             /** Retry After Seconds */
             retry_after_seconds?: number | null;
         };
+        /**
+         * EventChangeOut
+         * @description Одно изменение события: поле, было, стало (строки-коды).
+         */
+        EventChangeOut: {
+            /** Field */
+            field: string;
+            /** New */
+            new: string | null;
+            /** Old */
+            old: string | null;
+        };
         /** LoginIn */
         LoginIn: {
             /** Email */
@@ -631,16 +664,46 @@ export interface components {
          */
         MinReached: "next_place" | "min_price" | "recommended";
         /**
+         * NotificationKind
+         * @description Вид уведомления Telegram, который владелец может включить и выключить (ADR 0044).
+         *
+         *     В базе только код (`Text`): новые виды следующего этапа добавляются без миграции.
+         * @enum {string}
+         */
+        NotificationKind: "new_device" | "min_price_lowered" | "bot_live" | "user_added" | "user_removed" | "shop_added_removed" | "bot_halted" | "new_version" | "stock_reset";
+        /**
+         * NotificationSettingsIn
+         * @description Частичный выбор: вида, которого нет в теле, `PUT` не меняет.
+         */
+        NotificationSettingsIn: {
+            /** Settings */
+            settings: {
+                [key: string]: boolean;
+            };
+        };
+        /**
+         * NotificationSettingsOut
+         * @description Выбор уведомлений: все виды этапа; А6 в выбор не входит.
+         */
+        NotificationSettingsOut: {
+            /** Settings */
+            settings: {
+                [key: string]: boolean;
+            };
+        };
+        /**
          * OwnerEventKind
          * @description Вид события журнала действий владельца (ADR 0024).
          * @enum {string}
          */
-        OwnerEventKind: "login" | "password_confirm_failed" | "bot_mode_changed" | "bounds_changed" | "user_added" | "user_removed";
+        OwnerEventKind: "login" | "password_confirm_failed" | "bot_mode_changed" | "bounds_changed" | "user_added" | "user_removed" | "shop_settings_changed" | "shop_credentials_changed" | "notifications_changed" | "shop_added" | "shop_removed";
         /**
          * OwnerEventOut
          * @description Событие журнала действий владельца: без паролей, токенов и cookie.
          */
         OwnerEventOut: {
+            /** Changes */
+            changes: components["schemas"]["EventChangeOut"][] | null;
             /**
              * Created At
              * Format: date-time
@@ -1238,7 +1301,11 @@ export interface operations {
     };
     list_events: {
         parameters: {
-            query?: never;
+            query?: {
+                kind?: components["schemas"]["OwnerEventKind"] | null;
+                before?: number | null;
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -1252,6 +1319,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OwnerEventOut"][];
+                };
+            };
+            /** @description Ошибка */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    get_notify_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSettingsOut"];
+                };
+            };
+            /** @description Ошибка */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    put_notify_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationSettingsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSettingsOut"];
                 };
             };
             /** @description Ошибка */

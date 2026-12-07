@@ -64,7 +64,7 @@ from kaspisa.api.telegram import (
     text_new_version,
 )
 from kaspisa.api.version import ReleaseCheck
-from kaspisa.db import NO_SHOP, TenantId
+from kaspisa.db import NO_SHOP, NotificationKind, TenantId
 from kaspisa.security import KeyRing, Secret, SecretCipher, SecretContext, SecretField
 
 __all__ = [
@@ -565,7 +565,7 @@ async def test_background_notifications_cleans_up(
         mock.post(url_of(T)).mock(side_effect=hang)
         began = 0.0
         async with background_notifications(deps):
-            notifier_of(deps).notify(tenant, "x")
+            notifier_of(deps).notify(tenant, NotificationKind.BOT_HALTED, "x")
             for _ in range(500):  # ждём отправку цикла и фоновую задачу
                 if started >= 2:
                     break

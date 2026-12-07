@@ -5,7 +5,10 @@ import type {
   CatalogSummaryOut,
   ConnectResult,
   ErrorOut,
+  NotificationSettings,
+  NotificationSettingsIn,
   OwnerEvent,
+  OwnerEventKind,
   PriceChangePage,
   Product,
   ProductPage,
@@ -148,7 +151,14 @@ export const confirmPassword = (password: string) =>
 export const resetPassword =(token: string, newPassword: string) =>
   request<void>("POST", `${AUTH}/password-reset`, { token, new_password: newPassword });
 
-export const listEvents = () => request<OwnerEvent[]>("GET", "/api/events");
+/** Страница журнала: `kind` — один вид, `before` — id последнего показанного события. */
+export function listEvents(params: { kind?: OwnerEventKind; before?: number; limit: number }) {
+  const query = new URLSearchParams();
+  if (params.kind !== undefined) query.set("kind", params.kind);
+  if (params.before !== undefined) query.set("before", String(params.before));
+  query.set("limit", String(params.limit));
+  return request<OwnerEvent[]>("GET", `/api/events?${query.toString()}`);
+}
 
 export const listUsers = () => request<UserAdmin[]>("GET", "/api/users");
 export const addUser = (email: string) => request<UserAdded>("POST", "/api/users", { email });
@@ -183,6 +193,11 @@ export const saveTelegram = (body: TelegramSettingsIn) =>
   request<TelegramSettings>("PUT", TELEGRAM, body);
 export const deleteTelegram = () => request<void>("DELETE", TELEGRAM);
 export const testTelegram = () => request<void>("POST", `${TELEGRAM}/test`);
+
+const NOTIFY_SETTINGS = "/api/notifications/settings";
+export const getNotifySettings = () => request<NotificationSettings>("GET", NOTIFY_SETTINGS);
+export const saveNotifySettings = (body: NotificationSettingsIn) =>
+  request<NotificationSettings>("PUT", NOTIFY_SETTINGS, body);
 
 export const getVersion = () => request<VersionOut>("GET", "/api/version");
 

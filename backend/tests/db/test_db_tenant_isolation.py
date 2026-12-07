@@ -221,6 +221,13 @@ async def test_owner_event_repository_isolation(
     assert theirs.tenant_id == b.tenant_id
     async with database.tenant(a.tenant_id) as scope:
         assert [e.id for e in await scope.owner_events.list_recent(10)] == [mine.id]
+        # Т99: курсор и вид другого арендатора ничего не открывают.
+        assert list(await scope.owner_events.list_recent(10, before_id=theirs.id)) == []
+        assert list(await scope.owner_events.list_recent(10, kind=OwnerEventKind.LOGIN)) == []
+        found = await scope.owner_events.list_recent(10, kind=OwnerEventKind.BOT_MODE_CHANGED)
+        assert [e.id for e in found] == [mine.id]
+    async with database.tenant(b.tenant_id) as scope:
+        assert list(await scope.owner_events.list_recent(10, before_id=mine.id)) == []
     # смена tenant_id отвергается триггером, CHECK вида - ограничением
     for sql, fragment in (
         ("UPDATE owner_event SET tenant_id = :b WHERE id = :i", "tenant_id is immutable"),

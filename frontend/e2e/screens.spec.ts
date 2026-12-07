@@ -91,6 +91,12 @@ test.describe("снимки экранов", () => {
           });
         }
 
+        fake.telegram = { token_set: true, chat_id: "100200300" };
+        fake.notifySettings = { bot_halted: false, new_version: false };
+        await page.goto("/notifications");
+        await expect(page.getByRole("switch").first()).toBeVisible();
+        await shot("notifications");
+
         fake.user = null;
         await page.goto("/login");
         await expect(page.getByRole("button", { name: t.ui.signIn })).toBeVisible();

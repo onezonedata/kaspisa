@@ -10,20 +10,27 @@ from datetime import UTC, datetime, timedelta
 from fastapi import APIRouter, Request, Response
 from redis.exceptions import RedisError
 
-from kaspisa.api.auth import client_ip
 from kaspisa.api.deps import (
     RESEND_INTERVAL_SECONDS,
     AdminPrincipal,
     ApiDeps,
     CurrentPrincipal,
     Deps,
+    client_ip,
 )
 from kaspisa.api.errors import ApiError
 from kaspisa.api.notifications import notify_owner
 from kaspisa.api.schemas import CatalogSummaryOut, ShopCredentialsIn, ShopOut, ShopSettingsIn
-from kaspisa.api.telegram import text_live
+from kaspisa.api.telegram import text_live, text_shop_added, text_shop_removed
 from kaspisa.api.views import shop_out
-from kaspisa.db import BotMode, OwnerEventKind, PriceWriteStatus, Shop, TenantScope
+from kaspisa.db import (
+    BotMode,
+    NotificationKind,
+    OwnerEventKind,
+    PriceWriteStatus,
+    Shop,
+    TenantScope,
+)
 from kaspisa.kaspi import PRICE_WRITE_HOLD_SECONDS
 from kaspisa.security import Secret
 from kaspisa.worker.redis_limits import read_dry_run
@@ -109,14 +116,25 @@ async def list_shops(principal: CurrentPrincipal, deps: Deps) -> list[ShopOut]:
 
 
 @router.post("", status_code=201)
-async def add_shop(body: ShopCredentialsIn, principal: CurrentPrincipal, deps: Deps) -> ShopOut:
+async def add_shop(
+    body: ShopCredentialsIn, request: Request, principal: CurrentPrincipal, deps: Deps
+) -> ShopOut:
     """Один магазин на арендатора (ADR 0029): проверка под блокировкой строки арендатора."""
     async with deps.database.tenant(principal.tenant_id) as scope:
         await scope.shops.lock_owner()
         if await scope.shops.list():
             raise ApiError(409, "shop_limit_reached")
         shop = await scope.shops.add(login=Secret(body.login), password=Secret(body.password))
+        # Только факт добавления, без доступов Kaspi (ADR 0045).
+        await scope.owner_events.add(
+            kind=OwnerEventKind.SHOP_ADDED,
+            user_id=principal.user_id,
+            ip=client_ip(request),
+            shop_id=shop.id,
+        )
         await scope.commit()
+    # Фоновая попытка после фиксации; текст без доступов Kaspi (ADR 0046).
+    notify_owner(deps, principal.tenant_id, NotificationKind.SHOP_ADDED_REMOVED, text_shop_added())
     return await build_shop_out(deps, shop)
 
 
@@ -143,7 +161,11 @@ async def catalog_summary(
 
 @router.put("/{shop_id}/credentials")
 async def change_credentials(
-    shop_id: uuid.UUID, body: ShopCredentialsIn, principal: CurrentPrincipal, deps: Deps
+    shop_id: uuid.UUID,
+    body: ShopCredentialsIn,
+    request: Request,
+    principal: CurrentPrincipal,
+    deps: Deps,
 ) -> ShopOut:
     async with deps.database.tenant(principal.tenant_id) as scope:
         await scope.shops.lock_for_write(shop_id)  # NotFoundError - 404
@@ -154,6 +176,13 @@ async def change_credentials(
         # Прежний блок сессии принадлежит старым доступам: правило ADR 0006 (`previous=None`)
         # действует до первого успешного входа с новыми доступами.
         shop.session_enc = None
+        # Только факт смены, без значений (ADR 0044).
+        await scope.owner_events.add(
+            kind=OwnerEventKind.SHOP_CREDENTIALS_CHANGED,
+            user_id=principal.user_id,
+            ip=client_ip(request),
+            shop_id=shop_id,
+        )
         await scope.commit()
     return await build_shop_out(deps, shop)
 
@@ -169,11 +198,25 @@ async def update_settings(
     async with deps.database.tenant(principal.tenant_id) as scope:
         shop = await scope.shops.lock_for_write(shop_id)  # NotFoundError - 404
         old_mode = shop.bot_mode
+        before = {name: _code(getattr(shop, name)) for name in _JOURNALED_FIELDS}
         # Присваиваются только переданные поля: UPDATE затронет только их столбцы.
         for name in body.model_fields_set:
             setattr(shop, name, _plain(getattr(body, name)))
         if shop.bot_mode != BotMode.OFF and shop.city_id is None:
             raise ApiError(422, "validation_error", fields=["body.city_id"])
+        changes = [
+            {"field": name, "old": before[name], "new": _code(getattr(shop, name))}
+            for name in _JOURNALED_FIELDS
+            if name in body.model_fields_set and before[name] != _code(getattr(shop, name))
+        ]
+        if changes:
+            await scope.owner_events.add(
+                kind=OwnerEventKind.SHOP_SETTINGS_CHANGED,
+                user_id=principal.user_id,
+                ip=client_ip(request),
+                shop_id=shop.id,
+                changes=changes,
+            )
         if "bot_mode" in body.model_fields_set and shop.bot_mode != old_mode:
             await scope.owner_events.add(
                 kind=OwnerEventKind.BOT_MODE_CHANGED,
@@ -189,12 +232,24 @@ async def update_settings(
             and old_mode != BotMode.LIVE
             and shop.bot_mode == BotMode.LIVE
         ):
-            notify_owner(deps, principal.tenant_id, text_live(shop.merchant_uid))
+            notify_owner(
+                deps, principal.tenant_id, NotificationKind.BOT_LIVE, text_live(shop.merchant_uid)
+            )
     return await build_shop_out(deps, shop)
 
 
 def _plain(value: object) -> object:
     return getattr(value, "value", value)
+
+
+# Поля настроек магазина, которые пишутся в журнал, в порядке показа (ADR 0044).
+# Режим бота сюда не входит: его пишет событие `bot_mode_changed`.
+_JOURNALED_FIELDS = ("strategy", "min_reached", "city_id", "default_step")
+
+
+def _code(value: object) -> str | None:
+    """Значение поля как строка-код для `changes`; `None` остаётся `None`."""
+    return None if value is None else str(_plain(value))
 
 
 @router.post("/{shop_id}/halt/clear")
@@ -206,10 +261,27 @@ async def clear_halt(shop_id: uuid.UUID, principal: CurrentPrincipal, deps: Deps
 
 
 @router.delete("/{shop_id}", status_code=204)
-async def delete_shop(shop_id: uuid.UUID, principal: AdminPrincipal, deps: Deps) -> Response:
+async def delete_shop(
+    shop_id: uuid.UUID, request: Request, principal: AdminPrincipal, deps: Deps
+) -> Response:
     async with deps.database.tenant(principal.tenant_id) as scope:
-        await scope.shops.lock_for_write(shop_id)  # NotFoundError - 404
+        shop = await scope.shops.lock_for_write(shop_id)  # NotFoundError - 404
         await _ensure_no_open_writes(deps, scope, shop_id)
+        merchant_uid = shop.merchant_uid  # читается до удаления
         await scope.shops.delete(shop_id)
+        # Событие переживает магазин: у `owner_event.shop_id` нет внешнего ключа (ADR 0045).
+        await scope.owner_events.add(
+            kind=OwnerEventKind.SHOP_REMOVED,
+            user_id=principal.user_id,
+            ip=client_ip(request),
+            shop_id=shop_id,
+            old_value=merchant_uid,
+        )
         await scope.commit()
+    notify_owner(
+        deps,
+        principal.tenant_id,
+        NotificationKind.SHOP_ADDED_REMOVED,
+        text_shop_removed(merchant_uid),
+    )
     return Response(status_code=204)
