@@ -351,6 +351,11 @@ class SystemScope:
             await self.commit()
         self._session.expunge_all()
 
+    async def all_tenants(self) -> list[TenantId]:
+        """Идентификаторы всех арендаторов: дальше каждый обходится в своей области (ADR 0049)."""
+        stmt = select(Tenant.id).order_by(Tenant.id)
+        return [TenantId(row) for row in (await self._session.execute(stmt)).scalars()]
+
     async def pending_halt_notices(self, limit: int) -> list[HaltNotice]:
         """Остановки без окончательного исхода уведомления, самые ранние первыми.
 

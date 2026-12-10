@@ -254,7 +254,7 @@ export interface paths {
         };
         /**
          * Catalog Summary
-         * @description Число товаров и отслеживаемых: счёт в базе, без предела каталога.
+         * @description Число товаров в продаже, отслеживаемых и скрытых снятых: счёт в базе, без предела.
          */
         get: operations["catalog_summary"];
         put?: never;
@@ -595,6 +595,8 @@ export interface components {
         };
         /** BulkResult */
         BulkResult: {
+            /** Skipped */
+            skipped: number;
             /** Updated */
             updated: number;
         };
@@ -603,6 +605,8 @@ export interface components {
          * @description Число товаров магазина; оба `None`, если каталог больше предела.
          */
         CatalogSummaryOut: {
+            /** Off Sale */
+            off_sale: number | null;
             /** Total */
             total: number | null;
             /** Tracked */
@@ -667,10 +671,10 @@ export interface components {
          * NotificationKind
          * @description Вид уведомления Telegram, который владелец может включить и выключить (ADR 0044).
          *
-         *     В базе только код (`Text`): новые виды следующего этапа добавляются без миграции.
+         *     В базе только код (`Text`): новые виды добавляются без миграции.
          * @enum {string}
          */
-        NotificationKind: "new_device" | "min_price_lowered" | "bot_live" | "user_added" | "user_removed" | "shop_added_removed" | "bot_halted" | "new_version" | "stock_reset";
+        NotificationKind: "new_device" | "min_price_lowered" | "bot_live" | "user_added" | "user_removed" | "shop_added_removed" | "bot_halted" | "new_version" | "stock_reset" | "reauth_needed" | "worker_idle" | "catalog_stale" | "write_refused" | "write_unconfirmed" | "product_missing" | "check_failing" | "recommended_no_competitors" | "recommended_all_at_min" | "recommended_by_option" | "capped_at_recommended" | "min_by_option" | "min_floor" | "not_first_place" | "own_offer_missing" | "price_out_of_bounds" | "bounds_missing" | "competitors_unseen" | "daily_summary";
         /**
          * NotificationSettingsIn
          * @description Частичный выбор: вида, которого нет в теле, `PUT` не меняет.
@@ -839,6 +843,8 @@ export interface components {
             max_price: number | null;
             /** Min Price */
             min_price: number | null;
+            /** Off Sale At */
+            off_sale_at: string | null;
             pending_write: components["schemas"]["PendingWrite"] | null;
             /** Position */
             position: number | null;
@@ -951,6 +957,8 @@ export interface components {
             resend_available_in_seconds: number | null;
             /** Restart Required */
             restart_required: boolean;
+            /** Seller Bonus */
+            seller_bonus: boolean;
             /** Server Dry Run */
             server_dry_run: boolean | null;
             /** Strategy */
@@ -972,6 +980,11 @@ export interface components {
             default_step?: number;
             /** @default next_place */
             min_reached?: components["schemas"]["MinReached"];
+            /**
+             * Seller Bonus
+             * @default false
+             */
+            seller_bonus?: boolean;
             /** @default below */
             strategy?: components["schemas"]["Strategy"];
         };
@@ -985,8 +998,10 @@ export interface components {
         SyncResult: {
             /** Added */
             added: number;
-            /** Missing */
-            missing: number;
+            /** Hidden */
+            hidden: number;
+            /** Hiding Skipped */
+            hiding_skipped: boolean;
             /**
              * Outcome
              * @enum {string}

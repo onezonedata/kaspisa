@@ -504,11 +504,11 @@ describe("ProductsTable: страницы (Т32) и пустой каталог"
 });
 
 describe("ProductsTable: массовая правка (Т33, Т34)", () => {
-  function setup() {
+  function setup(skipped = 0) {
     fetchMock.mockImplementation((url: string, init: RequestInit) =>
       Promise.resolve(
         init.method === "PATCH"
-          ? jsonResponse(200, { updated: 2 })
+          ? jsonResponse(200, { updated: 2, skipped })
           : jsonResponse(200, page([makeProduct({ id: 7, sku: "S7" }), makeProduct({ id: 9, sku: "S9" }), makeProduct({ id: 11, sku: "S11" })], 120)),
       ),
     );
@@ -549,6 +549,22 @@ describe("ProductsTable: массовая правка (Т33, Т34)", () => {
       pick("S7");
       pick("S9");
     }
+  });
+
+  it.each([
+    [2, true],
+    [0, false],
+  ])("skipped = %i: текст «Пропущено снятых с продажи» показан: %s (Т58)", async (skipped, shown) => {
+    setup(skipped);
+    render(<ProductsTable shopId={SHOP} />);
+    await screen.findByText("S7");
+    pick("S7");
+    pick("S9");
+    fireEvent.click(screen.getByRole("button", { name: t.ui.bulkTrackOn }));
+    expect(await screen.findByText(fill(t.ui.bulkDone, { n: 2 }), { exact: false })).toBeInTheDocument();
+    const text = fill(t.ui.bulkSkippedOffSale, { n: skipped });
+    if (shown) expect(screen.getByText(text, { exact: false })).toBeInTheDocument();
+    else expect(screen.queryByText(/Пропущено снятых/)).toBeNull();
   });
 
   it("шаг 5 → changes {step:5}; ключи changes — ровно один из допустимых, без границ", async () => {

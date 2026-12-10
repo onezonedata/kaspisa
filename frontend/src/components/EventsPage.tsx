@@ -44,6 +44,7 @@ const shopChange: Words = {
     if (value === null) return DASH;
     if (field === "strategy") return known(t.strategy, value);
     if (field === "min_reached") return known(t.minReached, value);
+    if (field === "seller_bonus") return known(t.onOff, value);
     return value;
   },
 };

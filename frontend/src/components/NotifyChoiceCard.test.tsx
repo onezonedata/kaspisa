@@ -12,6 +12,24 @@ const KINDS: NotificationKind[] = [
   "new_device", "min_price_lowered", "bot_live", "user_added", "user_removed",
   "shop_added_removed", "bot_halted", "new_version", "stock_reset",
 ];
+/** Новые виды этапа 30 по группам, в порядке показа (ADR 0049). */
+const NEW_SERVICE: NotificationKind[] = ["reauth_needed", "worker_idle", "catalog_stale"];
+const NEW_KASPI: NotificationKind[] = [
+  "write_refused", "write_unconfirmed", "product_missing", "check_failing",
+];
+const NEW_PRICE: NotificationKind[] = [
+  "recommended_no_competitors", "recommended_all_at_min", "recommended_by_option",
+  "capped_at_recommended", "min_by_option", "min_floor", "not_first_place",
+  "own_offer_missing", "price_out_of_bounds", "bounds_missing", "competitors_unseen",
+  "daily_summary",
+];
+const NEW_KINDS = [...NEW_SERVICE, ...NEW_KASPI, ...NEW_PRICE];
+/** Выключены по умолчанию (ADR 0049): сервер присылает их выключенными. */
+const OFF_BY_DEFAULT: NotificationKind[] = [
+  "catalog_stale", "write_unconfirmed", "check_failing", "capped_at_recommended",
+  "bounds_missing", "competitors_unseen", "daily_summary",
+];
+const ALL_KINDS = [...KINDS, ...NEW_KINDS];
 
 let fetchMock: ReturnType<typeof stubFetch>;
 /** Выбор на «сервере». */
@@ -21,7 +39,7 @@ let queue: Response[];
 
 beforeEach(() => {
   fetchMock = stubFetch();
-  server = Object.fromEntries(KINDS.map((k) => [k, true]));
+  server = Object.fromEntries(ALL_KINDS.map((k) => [k, !OFF_BY_DEFAULT.includes(k)]));
   queue = [];
   fetchMock.mockImplementation((url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
@@ -54,20 +72,45 @@ const puts = () =>
   );
 
 describe("NotifyChoiceCard: показ (Т41)", () => {
-  it("три группы, девять переключателей в состоянии из GET", async () => {
+  it("Т71: четыре группы, 28 переключателей, у каждого название и пояснение", async () => {
     server.bot_halted = false;
     server.user_added = false;
     await loaded();
     expect(screen.getByRole("heading", { name: t.ui.notifyTitle })).toBeInTheDocument();
+    expect(Object.values(t.notifyGroup)).toHaveLength(4);
     for (const name of Object.values(t.notifyGroup)) expect(group(name)).toBeInTheDocument();
-    expect(screen.getAllByRole("switch")).toHaveLength(9);
+    expect(screen.getAllByRole("switch")).toHaveLength(28);
     for (const kind of KINDS) {
       expect(sw(kind).checked, kind).toBe(kind !== "bot_halted" && kind !== "user_added");
     }
     expect(within(group(t.notifyGroup.account)).getAllByRole("switch")).toHaveLength(6);
-    expect(within(group(t.notifyGroup.service)).getAllByRole("switch")).toHaveLength(2);
-    expect(within(group(t.notifyGroup.kaspi)).getAllByRole("switch")).toHaveLength(1);
+    expect(within(group(t.notifyGroup.service)).getAllByRole("switch")).toHaveLength(5);
+    expect(within(group(t.notifyGroup.kaspi)).getAllByRole("switch")).toHaveLength(5);
+    expect(within(group(t.notifyGroup.price)).getAllByRole("switch")).toHaveLength(12);
+    const inGroup = (name: string, kinds: NotificationKind[]) => {
+      for (const kind of kinds) expect(group(name).contains(sw(kind)), kind).toBe(true);
+    };
+    inGroup(t.notifyGroup.service, NEW_SERVICE);
+    inGroup(t.notifyGroup.kaspi, NEW_KASPI);
+    inGroup(t.notifyGroup.price, NEW_PRICE);
+    expect(t.notifyHint.product_missing).toBe(
+      "Товара нет в списке кабинета Kaspi или он снят с продажи; также — товар снова в продаже или появился новый товар",
+    );
+    for (const kind of NEW_KINDS) {
+      // Пояснения двух видов («по настройке») совпадают дословно, поэтому ищем внутри строки.
+      expect(within(sw(kind).closest("li")!).getByText(t.notifyHint[kind]), kind).toBeInTheDocument();
+      expect(sw(kind)).toHaveAccessibleDescription(t.notifyHint[kind]);
+      expect(t.notifyHint[kind].length, kind).toBeGreaterThan(0);
+    }
     expect(screen.getByText(t.notifyHint.new_device)).toBeInTheDocument();
+  });
+
+  it("Т72: выключенные по умолчанию виды показаны выключенными по ответу сервера", async () => {
+    await loaded();
+    for (const kind of NEW_KINDS) {
+      expect(sw(kind).checked, kind).toBe(!OFF_BY_DEFAULT.includes(kind));
+    }
+    expect(save()).toBeDisabled();
   });
 
   it("Т100: «Добавлен или удалён магазин» — после «Удалён пользователь», с пояснением", async () => {
@@ -99,7 +142,7 @@ describe("NotifyChoiceCard: показ (Т41)", () => {
   it("вид, которого нет в константе интерфейса, не показывается", async () => {
     server.future_kind = false;
     await loaded();
-    expect(screen.getAllByRole("switch")).toHaveLength(9);
+    expect(screen.getAllByRole("switch")).toHaveLength(28);
   });
 });
 
@@ -140,6 +183,7 @@ describe("NotifyChoiceCard: кнопки группы (Т44)", () => {
     fireEvent.click(within(group(t.notifyGroup.service)).getByRole("button", { name: t.ui.notifyAllOff }));
     expect(sw("bot_halted").checked).toBe(false);
     expect(sw("new_version").checked).toBe(false);
+    for (const kind of NEW_SERVICE) expect(sw(kind).checked, kind).toBe(false);
     for (const kind of ["new_device", "user_removed", "shop_added_removed", "stock_reset"] as const) {
       expect(sw(kind).checked, kind).toBe(true);
     }
@@ -150,6 +194,36 @@ describe("NotifyChoiceCard: кнопки группы (Т44)", () => {
     expect(sw("bot_halted").checked).toBe(true);
     expect(sw("shop_added_removed").checked).toBe(false);
     expect(puts()).toHaveLength(0);
+  });
+});
+
+describe("NotifyChoiceCard: новые виды (Т73)", () => {
+  it("«Выключить все» в «Крайних случаях цены» отправляет только изменённые виды, без пароля", async () => {
+    await loaded();
+    fireEvent.click(within(group(t.notifyGroup.price)).getByRole("button", { name: t.ui.notifyAllOff }));
+    for (const kind of NEW_PRICE) expect(sw(kind).checked, kind).toBe(false);
+    expect(sw("min_floor").checked).toBe(false);
+    expect(sw("stock_reset").checked).toBe(true);
+    fireEvent.click(save());
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    const sent = (sentBody(fetchMock, puts()[0]) as { settings: Record<string, boolean> }).settings;
+    const changed = NEW_PRICE.filter((k) => !OFF_BY_DEFAULT.includes(k));
+    expect(Object.keys(sent).sort()).toEqual([...changed].sort());
+    expect(Object.values(sent).every((v) => v === false)).toBe(true);
+    await waitFor(() => expect(save()).toBeDisabled());
+    expect(screen.queryByText(t.ui.passwordTitle)).toBeNull();
+  });
+
+  it("включение выключенного по умолчанию вида идёт без пароля", async () => {
+    await loaded();
+    fireEvent.click(sw("daily_summary"));
+    fireEvent.click(sw("catalog_stale"));
+    fireEvent.click(save());
+    await waitFor(() => expect(server.daily_summary).toBe(true));
+    expect(sentBody(fetchMock, puts()[0])).toEqual({
+      settings: { daily_summary: true, catalog_stale: true },
+    });
+    expect(screen.queryByText(t.ui.passwordTitle)).toBeNull();
   });
 });
 

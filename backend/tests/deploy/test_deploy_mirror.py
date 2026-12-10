@@ -79,6 +79,13 @@ FAKE_IDS: frozenset[str] = frozenset(
         "9f0000000000000000000005",
         # merchantSku конкурента без составной формы
         "9000000000017",
+        # этап 29: master SKU примеров продавцов с `limit: 20` и перестановкой
+        "900000007",
+        # merchantId и вторая часть merchantSku этих примеров
+        *(f"9020{n:04d}" for n in range(1, 21)),
+        *(f"9020{n:04d}" for n in range(101, 110)),
+        *(f"9{n:03d}" for n in range(1, 21)),
+        *(f"9{n:03d}" for n in range(101, 110)),
     }
 )
 

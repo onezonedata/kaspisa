@@ -27,6 +27,15 @@ describe("PendingWriteNotice (Т37)", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(t.ui.pendingOutsideBounds);
   });
 
+  it("Т74: предупреждение не обещает вернуть цену в границы, а говорит, что делать", () => {
+    render(<PendingWriteNotice pending={makePendingWrite({ outside_bounds: true })} />);
+    const alert = screen.getByRole("alert");
+    expect(alert).not.toHaveTextContent("вернёт");
+    expect(alert).toHaveTextContent("Бот такую цену не меняет");
+    expect(alert).toHaveTextContent("кабинете Kaspi");
+    expect(alert).toHaveTextContent("измените границы цены");
+  });
+
   it("разные цены по городам — показаны обе", () => {
     const { container } = render(
       <PendingWriteNotice pending={makePendingWrite({ prices: { a: 1199, b: 1250 } })} />,

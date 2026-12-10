@@ -74,9 +74,9 @@ export function ProductSettingsForm({
   product: Product;
   onProduct: (product: Product) => void;
 }) {
-  // Шаг не нужен стратегии «Равняться на конкурента»; магазин неизвестен — поле показываем (ADR 0043).
+  // Шаг не нужен стратегии «Равняться на конкурента» при выключенной настройке бонусов продавца (ADR 0048); магазин неизвестен — поле показываем (ADR 0043).
   const { shop } = useShellShop();
-  const stepHidden = shop !== null && shop.id === product.shop_id && shop.strategy === "match";
+  const stepHidden = shop !== null && shop.id === product.shop_id && shop.strategy === "match" && !shop.seller_bonus;
   const [input, setInput] = useState(() => toInput(product));
   const [errors, setErrors] = useState<ProductFormErrors>({});
   const [error, setError] = useState<ApiError | null>(null);
@@ -141,6 +141,7 @@ export function ProductSettingsForm({
         <input
           type="checkbox"
           checked={input.tracked}
+          disabled={product.off_sale_at !== null}
           onChange={(e) => set("tracked", e.target.checked)}
         />
         {t.ui.trackedLabel}

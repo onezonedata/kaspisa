@@ -351,7 +351,7 @@ async def test_lease_lost_leaves_the_new_owners_product_row_alone(
         else:
             await execute(
                 rig,
-                "UPDATE product SET skip_reason='listing_missing', skipped_at=:t, "
+                "UPDATE product SET skip_reason='listing_missing', skipped_at=:t, skip_since=:t, "
                 "decision_reason=NULL, decision_target_price=NULL, decision_write=NULL "
                 "WHERE id=:i",
                 t=NOW,

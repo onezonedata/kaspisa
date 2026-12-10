@@ -29,9 +29,9 @@ const trackOn = () => {
 
 describe("BulkBar: повторный пароль (Т31)", () => {
   it("без 403 форма не показывается", async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, { updated: 2 }));
+    fetchMock.mockResolvedValue(jsonResponse(200, { updated: 2, skipped: 0 }));
     trackOn();
-    await vi.waitFor(() => expect(onDone).toHaveBeenCalledWith(2));
+    await vi.waitFor(() => expect(onDone).toHaveBeenCalledWith(2, 0));
     expect(screen.queryByText(t.ui.passwordTitle)).toBeNull();
   });
 
@@ -39,12 +39,12 @@ describe("BulkBar: повторный пароль (Т31)", () => {
     fetchMock
       .mockResolvedValueOnce(required())
       .mockResolvedValueOnce(emptyResponse(204))
-      .mockResolvedValueOnce(jsonResponse(200, { updated: 2 }));
+      .mockResolvedValueOnce(jsonResponse(200, { updated: 2, skipped: 0 }));
     trackOn();
     expect(await screen.findByText(t.ui.passwordTitle)).toBeInTheDocument();
     typePassword("секрет-пароль");
     confirm();
-    await vi.waitFor(() => expect(onDone).toHaveBeenCalledWith(2));
+    await vi.waitFor(() => expect(onDone).toHaveBeenCalledWith(2, 0));
     expect(urls()).toEqual([`PATCH ${BULK}`, `POST ${CONFIRM}`, `PATCH ${BULK}`]);
     expect(sentBody(fetchMock, 1)).toEqual({ password: "секрет-пароль" });
     expect(sentBody(fetchMock, 2)).toEqual({ product_ids: [1, 2], changes: { tracked: true } });

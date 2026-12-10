@@ -18,6 +18,7 @@ from kaspisa.config import Settings
 from kaspisa.db import ClaimedShop, create_database
 from kaspisa.kaspi import KaspiClient
 from kaspisa.worker.constants import (
+    HEARTBEAT_SECONDS,
     IDLE_SLEEP_SECONDS,
     LEASE_SECONDS,
     LIMITER_MAX_WAIT_SECONDS,
@@ -46,6 +47,7 @@ class Worker:
         self._ctx = ctx
         self._idle_sleep = idle_sleep
         self._published_at: datetime | None = None
+        self._heartbeat_at: datetime | None = None
 
     async def _publish_dry_run(self) -> None:
         """Сообщает API флаг `dry_run` при старте и затем не реже раза в 30 секунд (ADR 0024).
@@ -62,6 +64,33 @@ class Worker:
             )
         except (RedisError, OSError) as exc:
             logger.error("флаг dry_run не опубликован: %s", type(exc).__name__)
+
+    async def _heartbeat(self) -> None:
+        """Отметка «обработчик жив» у магазинов всех арендаторов: при старте и раз в минуту.
+
+        Арендаторов перечисляет системная область, запись идёт в области каждого арендатора.
+        Сбой у одного арендатора пишется именем класса и не мешает остальным и циклу (ADR 0049).
+        """
+        now = self._ctx.clock()
+        if self._heartbeat_at is not None and now - self._heartbeat_at < timedelta(
+            seconds=HEARTBEAT_SECONDS
+        ):
+            return
+        self._heartbeat_at = now
+        database = self._ctx.database
+        try:
+            async with database.system() as system:
+                tenants = await system.all_tenants()
+        except Exception as exc:
+            logger.error("отметка «жив»: список арендаторов не прочитан: %s", type(exc).__name__)
+            return
+        for tenant_id in tenants:
+            try:
+                async with database.tenant(tenant_id) as scope:
+                    await scope.shops.touch_worker(now)
+                    await scope.commit()
+            except Exception as exc:  # без текста: он может быть чужим
+                logger.error("отметка «жив» не записана: %s", type(exc).__name__)
 
     async def _claim(self) -> ClaimedShop | None:
         ctx = self._ctx
@@ -88,6 +117,7 @@ class Worker:
         tasks: set[asyncio.Task[None]] = set()
         while not stop.is_set():
             await self._publish_dry_run()
+            await self._heartbeat()
             claim = await self._claim() if len(tasks) < self._ctx.config.slots else None
             if stop.is_set():
                 break  # захваченный в момент остановки магазин вернёт по сроку аренды

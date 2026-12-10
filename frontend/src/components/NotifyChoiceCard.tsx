@@ -20,8 +20,28 @@ const GROUPS: { id: GroupId; kinds: NotificationKind[]; telegramRow?: boolean }[
     kinds: ["new_device", "min_price_lowered", "bot_live", "user_added", "user_removed", "shop_added_removed"],
     telegramRow: true,
   },
-  { id: "service", kinds: ["bot_halted", "new_version"] },
-  { id: "kaspi", kinds: ["stock_reset"] },
+  { id: "service", kinds: ["bot_halted", "reauth_needed", "worker_idle", "catalog_stale", "new_version"] },
+  {
+    id: "kaspi",
+    kinds: ["stock_reset", "write_refused", "write_unconfirmed", "product_missing", "check_failing"],
+  },
+  {
+    id: "price",
+    kinds: [
+      "recommended_no_competitors",
+      "recommended_all_at_min",
+      "recommended_by_option",
+      "capped_at_recommended",
+      "min_by_option",
+      "min_floor",
+      "not_first_place",
+      "own_offer_missing",
+      "price_out_of_bounds",
+      "bounds_missing",
+      "competitors_unseen",
+      "daily_summary",
+    ],
+  },
 ];
 
 type Values = Partial<Record<NotificationKind, boolean>>;

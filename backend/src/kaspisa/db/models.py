@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 from typing import Any
 
@@ -11,6 +11,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -65,10 +66,21 @@ class OwnerEventKind(StrEnum):
     SHOP_REMOVED = "shop_removed"
 
 
+class SaleKind(StrEnum):
+    """Вид-событие `product_notice` о снятии, возврате и новом товаре (ADR 0050).
+
+    Не `NotificationKind`: у этих видов нет переключателей в настройках (их включает В4).
+    """
+
+    OFF_SALE = "product_off_sale"  # бот выключил товар: снят с продажи
+    BACK = "product_back_on_sale"  # скрытый товар снова в продаже
+    NEW = "product_new"  # в выдаче артикул, которого в базе не было
+
+
 class NotificationKind(StrEnum):
     """Вид уведомления Telegram, который владелец может включить и выключить (ADR 0044).
 
-    В базе только код (`Text`): новые виды следующего этапа добавляются без миграции.
+    В базе только код (`Text`): новые виды добавляются без миграции.
     """
 
     NEW_DEVICE = "new_device"  # А1
@@ -80,6 +92,40 @@ class NotificationKind(StrEnum):
     BOT_HALTED = "bot_halted"  # Б1
     NEW_VERSION = "new_version"  # Б5
     STOCK_RESET = "stock_reset"  # В1
+    # Этап 30 (ADR 0049). Порядок значений - порядок пометок в сводке.
+    REAUTH_NEEDED = "reauth_needed"  # Б2
+    WORKER_IDLE = "worker_idle"  # Б3
+    CATALOG_STALE = "catalog_stale"  # Б4
+    WRITE_REFUSED = "write_refused"  # В2
+    WRITE_UNCONFIRMED = "write_unconfirmed"  # В3
+    PRODUCT_MISSING = "product_missing"  # В4
+    CHECK_FAILING = "check_failing"  # В5
+    RECOMMENDED_NO_COMPETITORS = "recommended_no_competitors"  # Г1
+    RECOMMENDED_ALL_AT_MIN = "recommended_all_at_min"  # Г2
+    RECOMMENDED_BY_OPTION = "recommended_by_option"  # Г3
+    CAPPED_AT_RECOMMENDED = "capped_at_recommended"  # Г4
+    MIN_BY_OPTION = "min_by_option"  # Г5
+    MIN_FLOOR = "min_floor"  # Г6
+    NOT_FIRST_PLACE = "not_first_place"  # Г7
+    OWN_OFFER_MISSING = "own_offer_missing"  # Г8
+    PRICE_OUT_OF_BOUNDS = "price_out_of_bounds"  # Г9
+    BOUNDS_MISSING = "bounds_missing"  # Г10
+    COMPETITORS_UNSEEN = "competitors_unseen"  # Г11
+    DAILY_SUMMARY = "daily_summary"  # Г12
+
+
+# Виды, выключенные по умолчанию: без строки выбора сообщения не приходят (ADR 0049).
+NOTIFICATIONS_OFF_BY_DEFAULT: frozenset[NotificationKind] = frozenset(
+    {
+        NotificationKind.CATALOG_STALE,
+        NotificationKind.WRITE_UNCONFIRMED,
+        NotificationKind.CHECK_FAILING,
+        NotificationKind.CAPPED_AT_RECOMMENDED,
+        NotificationKind.BOUNDS_MISSING,
+        NotificationKind.COMPETITORS_UNSEEN,
+        NotificationKind.DAILY_SUMMARY,
+    }
+)
 
 
 class PriceChangeResult(StrEnum):
@@ -211,6 +257,8 @@ class Shop(Base):
     min_reached: Mapped[str] = mapped_column(
         String(16), default=MinReached.NEXT_PLACE.value, server_default="next_place"
     )
+    # Правило бонусов продавца (ADR 0048): по умолчанию выключено.
+    seller_bonus: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     city_id: Mapped[str | None] = mapped_column(Text)
     default_step: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     bot_mode: Mapped[str] = mapped_column(
@@ -231,6 +279,14 @@ class Shop(Base):
     # Загрузка каталога: последняя успешная (кнопка или обработчик) и пауза после сбоя.
     catalog_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     catalog_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Отметка «обработчик жив» (Б3, ADR 0049): её ставит главный цикл обработчика.
+    worker_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    # Ключи эпизодов уведомлений Б2, Б3, Б4: значение, по которому исход окончательный.
+    reauth_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    idle_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    catalog_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
@@ -282,6 +338,9 @@ class Product(Base):
         CheckConstraint(
             "(skip_reason IS NULL) = (skipped_at IS NULL)", name="skip_reason_with_time"
         ),
+        CheckConstraint(
+            "(skip_reason IS NULL) = (skip_since IS NULL)", name="skip_since_with_reason"
+        ),
         CheckConstraint("skip_reason IS NULL OR decision_reason IS NULL", name="skip_or_decision"),
         CheckConstraint(
             "decision_target_price IS NULL OR decision_reason IS NOT NULL",
@@ -306,6 +365,8 @@ class Product(Base):
             "(stock_reset_at IS NULL) = (stock_reset_points IS NULL)",
             name="stock_reset_with_points",
         ),
+        # Скрытый снятый товар не отслеживается (ADR 0050).
+        CheckConstraint("off_sale_at IS NULL OR NOT tracked", name="off_sale_not_tracked"),
         Index(
             "ix_product_shop_id_last_checked_at",
             "shop_id",
@@ -342,6 +403,8 @@ class Product(Base):
     # Причина пропуска последней проверки (код `SkipReason`) и время этой проверки.
     skip_reason: Mapped[str | None] = mapped_column(Text)
     skipped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Начало серии пропусков одного класса (В5, ADR 0049): есть ровно тогда, когда есть причина.
+    skip_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Решение последней проверки (ADR 0020): код причины, цель и итог записи для «менять».
     # Взаимоисключающе с `skip_reason`.
     decision_reason: Mapped[str | None] = mapped_column(Text)
@@ -349,12 +412,21 @@ class Product(Base):
     decision_write: Mapped[str | None] = mapped_column(Text)
     # Место, за которое борется бот (ADR 0043); только вместе с причиной решения.
     decision_place: Mapped[int | None] = mapped_column(Integer)
+    # Метки недостижимых продавцов (ADR 0048, случай 4): массив {merchant_id, price, min_price}.
+    # В API не отдаётся; разбор с ошибкой формата даёт пустой список (`parse_unreachable`).
+    bonus_unreachable: Mapped[list[Any]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
     # Отслеживается ли товар ботом (по умолчанию нет).
     tracked: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     # Бот выключил товар из-за сброса остатка (ADR 0038): время и точки через запятую.
     # Пусто, когда сообщать не о чем; окончательный исход уведомления очищает оба.
     stock_reset_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     stock_reset_points: Mapped[str | None] = mapped_column(Text)
+    # Снят с продажи и скрыт из списка (ADR 0050): время, когда это замечено.
+    off_sale_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Последнее подтверждающее чтение `edit-price` в проверке товара (`last_checked_at` не то).
+    availability_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Текущий отказ записи и серия временных отказов.
     refusal_reason: Mapped[str | None] = mapped_column(Text)
     refusal_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -389,7 +461,16 @@ class PriceChange(Base):
         CheckConstraint("(result = 'no_change') = (new_price = old_price)", name="price_changed"),
         CheckConstraint("skipped_competitors >= 0", name="skipped_competitors_not_negative"),
         CheckConstraint(_in_list("result", PriceChangeResult), name="result"),
+        CheckConstraint("place IS NULL OR place >= 1", name="place_positive"),
+        CheckConstraint("min_price IS NULL OR min_price >= 1", name="min_price_positive"),
         UniqueConstraint("tenant_id", "id", name="uq_price_change_tenant_id_id"),
+        # Ждущие уведомления строки (ADR 0049): выборка шага сводки.
+        Index(
+            "ix_price_change_notify_pending",
+            "tenant_id",
+            "id",
+            postgresql_where=text("notify_pending"),
+        ),
         Index("ix_price_change_tenant_id_shop_id_id", "tenant_id", "shop_id", text("id DESC")),
         Index(
             "ix_price_change_tenant_id_product_id_id", "tenant_id", "product_id", text("id DESC")
@@ -418,6 +499,14 @@ class PriceChange(Base):
     )
     result: Mapped[str] = mapped_column(String(32))
     error: Mapped[str | None] = mapped_column(Text)
+    # Место, за которое боролся бот (`Decision.place`), и минимальная цена товара на момент строки:
+    # данные для уведомлений Г7 и Г6 (ADR 0049).
+    place: Mapped[int | None] = mapped_column(Integer)
+    min_price: Mapped[int | None] = mapped_column(Integer)
+    # Итог записи ещё не разобран шагом сводки уведомлений; ставит `PriceChangeRepository.add`.
+    notify_pending: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
 
     def __repr__(self) -> str:
         return (
@@ -565,3 +654,61 @@ class NotificationSetting(Base):
 
     def __repr__(self) -> str:
         return f"NotificationSetting(tenant_id={self.tenant_id}, kind={self.kind!r})"
+
+
+type NoticeKind = NotificationKind | SaleKind
+
+
+class ProductNotice(Base):
+    """Состояние товара для уведомления одного вида (ADR 0049): одна строка на товар и вид.
+
+    `active` - товар сейчас в состоянии; `seen_at` - когда шаг наблюдения впервые увидел это
+    пребывание; `handled` - о пребывании сообщено или оно погашено без сообщения; `sent_at` -
+    когда вид последний раз попал в отправленное сообщение (защита от дрожания).
+    """
+
+    __tablename__ = "product_notice"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "product_id"],
+            ["product.tenant_id", "product.id"],
+            ondelete="CASCADE",
+            name="fk_product_notice_tenant_id_product_id_product",
+        ),
+    )
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    product_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    kind: Mapped[str] = mapped_column(Text, primary_key=True)
+    active: Mapped[bool] = mapped_column(Boolean)
+    seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    handled: Mapped[bool] = mapped_column(Boolean)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    def __repr__(self) -> str:
+        return (
+            f"ProductNotice(tenant_id={self.tenant_id}, product_id={self.product_id}, "
+            f"kind={self.kind!r})"
+        )
+
+
+class NotificationState(Base):
+    """Время проходов цикла уведомлений арендатора (ADR 0049); нет строки - арендатор не «посеян».
+
+    Отдельно от `telegram_settings`: `DELETE /telegram` удаляет ту строку (ADR 0045).
+    """
+
+    __tablename__ = "notification_state"
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        ForeignKey("tenant.id", ondelete="CASCADE", name="fk_notification_state_tenant_id_tenant"),
+        primary_key=True,
+    )
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    digest_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # День по времени Астаны, за который сводка Г12 разобрана.
+    daily_on: Mapped[date | None] = mapped_column(Date)
+
+    def __repr__(self) -> str:
+        return f"NotificationState(tenant_id={self.tenant_id})"

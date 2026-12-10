@@ -1,0 +1,125 @@
+{
+ "_comment": "Товары, снятые с продажи, 2026-12-09 (этап 31): строка списка товара, снятого вручную (без availabilities, cityPrices и archivedAt), строка STOCK_OUT, их чтения edit-price, поиск снятого артикула без фильтра available и чтение несуществующего артикула. Только чтение. Артикулы, названия, идентификаторы магазина и адрес заменены; строки списка сокращены (опущены картинки, allCityPrices, категории), форма и значения признаков не тронуты.",
+ "manualRow": {
+  "sku": "900000005_900000026",
+  "modification": false,
+  "masterSku": "900000005",
+  "title": "Тестовый товар снят вручную",
+  "available": false,
+  "minPrice": 1349,
+  "maxPrice": 1349,
+  "oldMinPrice": null,
+  "oldMaxPrice": null,
+  "maxDiscount": 0,
+  "points": ["PP1", "PP3"],
+  "updatedAt": "2026-11-24T10:31:13.982431717Z",
+  "masterTitle": "Тестовый товар снят вручную",
+  "shopLink": "/p/testovyi-tovar-900000005/",
+  "offerError": {
+   "offerSource": "MANUAL_OFFER",
+   "reindexReason": null,
+   "errorCodes": ["NO_AVAILABILITIES"],
+   "errorDetails": [{"errorCode": "NO_AVAILABILITIES", "parameterMap": {}}],
+   "warningCodes": []
+  }
+ },
+ "stockOutRow": {
+  "offerId": null,
+  "fileId": "SYSTEM",
+  "merchantUid": "90100003",
+  "sku": "900000004_900000027",
+  "price": 0,
+  "oldprice": 0,
+  "availabilities": [
+   {"available": "no", "storeId": "90100003_PP1", "stockCount": 10, "preOrder": 0, "stockSpecified": true}
+  ],
+  "_availabilitiesNote": "в ответе две точки, сохранена первая",
+  "cityPrices": [{"value": 4999, "cityId": "710000000", "oldprice": 0}],
+  "offerSource": "REINDEX",
+  "reindexReason": "STOCK_OUT",
+  "rangePrice": {"MAX": 4999, "MIN": 4999},
+  "archivedAt": "2026-12-07T12:47:26.808",
+  "masterSku": "900000004",
+  "title": null,
+  "available": false,
+  "minPrice": 4999,
+  "maxPrice": 4999,
+  "points": ["PP1"],
+  "updatedAt": "2026-12-07T07:47:26.803791061Z",
+  "masterTitle": "Тестовый товар закончился",
+  "shopLink": "/p/testovyi-tovar-900000004/",
+  "offerError": {
+   "offerSource": "REINDEX",
+   "reindexReason": "STOCK_OUT",
+   "errorCodes": ["NO_AVAILABILITIES"],
+   "errorDetails": [{"errorCode": "NO_AVAILABILITIES", "parameterMap": {}}],
+   "warningCodes": []
+  }
+ },
+ "editPriceManual": {
+  "available": false,
+  "sku": "900000005_900000026",
+  "masterSku": "900000005",
+  "minPrice": 1349,
+  "maxPrice": 1349,
+  "title": "Тестовый товар снят вручную",
+  "masterTitle": "Тестовый товар снят вручную",
+  "brand": "Тестовый бренд",
+  "cities": [
+   {
+    "id": "710000000",
+    "name": "Астана",
+    "price": 1349,
+    "points": [
+     {"id": "90100003_PP3", "address": " улица Тестовая,  1", "displayName": "PP3", "stock": null},
+     {"id": "90100003_PP1", "address": null, "displayName": "PP1", "stock": null}
+    ]
+   }
+  ],
+  "image": "https://resources.cdn-kaspi.kz/img/m/p/test/900000005.jpg?format=gallery-small",
+  "unitCode": "pieces"
+ },
+ "editPriceStockOut": {
+  "available": false,
+  "sku": "900000004_900000027",
+  "masterSku": "900000004",
+  "minPrice": 4999,
+  "maxPrice": 4999,
+  "title": null,
+  "masterTitle": "Тестовый товар закончился",
+  "brand": "Тестовый бренд",
+  "cities": [
+   {
+    "id": "710000000",
+    "name": "Астана",
+    "price": 4999,
+    "points": [
+     {"id": "90100003_PP3", "address": " улица Тестовая,  1", "displayName": "PP3", "stock": null},
+     {"id": "90100003_PP1", "address": null, "displayName": "PP1", "stock": null}
+    ]
+   }
+  ],
+  "image": "https://resources.cdn-kaspi.kz/img/m/p/test/900000004.jpg?format=gallery-small",
+  "unitCode": "pieces"
+ },
+ "searchNoFilter": {
+  "_request": "POST /bff/offer-view/v2/list?m=90100003&l=10&start=0, тело {\"searchTerm\": \"900000004_900000027\"}; статус 201",
+  "total": 1,
+  "data": ["<та же строка, что stockOutRow>"]
+ },
+ "editPriceMissing": {
+  "_request": "GET /bff/offer-view/edit-price?m=90100003&s=999999901_999999902 (артикула нет в магазине); статус 404, application/json",
+  "exception": "product not found",
+  "statusCode": 404,
+  "path": "/offer-view/edit-price?m=90100003&s=999999901_999999902",
+  "requestId": "00000000-0000-0000-0000-000000000000"
+ },
+ "counts": {
+  "_request": "GET /offers/api/v1/offer/count?m=90100003; без m — 400",
+  "archived": 670,
+  "improvementAllowed": 0,
+  "lowStock": 4,
+  "notSpecifiedStock": 339,
+  "published": 351
+ }
+}

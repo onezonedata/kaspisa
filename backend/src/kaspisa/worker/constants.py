@@ -8,6 +8,9 @@ from kaspisa.kaspi import (
 )
 
 MIN_RECHECK_SECONDS = 60
+# Подтверждающее чтение `edit-price` для товара, которого нет в списке: после первого пропуска
+# серии не чаще раза в 15 минут (ADR 0050, вопрос пользователю Н2).
+OFF_SALE_RECHECK_SECONDS = 900
 # Перепроверка товара без границ (ADR 0030): только чтение цен, реже, чем товара с границами.
 UNBOUNDED_RECHECK_SECONDS = 600
 # Аренда магазина. Продлевается перед каждым обращением к Kaspi и после каждого шага, поэтому
@@ -25,7 +28,12 @@ SHUTDOWN_GRACE_SECONDS = 30
 SET_PRICE_TIMEOUT_SECONDS = 45
 PRICE_WRITE_LIMIT = 250
 PRICE_WRITE_WINDOW_SECONDS = 1800
+# Правило бонусов (ADR 0048): сколько после своей записи цены ждём, пока карточка Kaspi покажет
+# новую цену; в это окно расхождение цены в карточке и в кабинете - не повод для шага.
+CARD_WAIT_SECONDS = 900
 PERMANENT_REFUSAL_RETRY_SECONDS = 1800
+# Отметка «обработчик жив» (`shop.worker_seen_at`, уведомление Б3, ADR 0049): раз в минуту.
+HEARTBEAT_SECONDS = 60
 VERIFY_AFTER_DEADLINE_INTERVAL_SECONDS = 300
 LOGIN_ERROR_LIMIT = 3
 WRITE_ERROR_LIMIT = 3
@@ -53,11 +61,13 @@ CATALOG_LOCK_TTL_SECONDS = 300
 CATALOG_LOCK_BUSY_SECONDS = 300
 
 __all__ = [
+    "CARD_WAIT_SECONDS",
     "CATALOG_CALL_TIMEOUT_SECONDS",
     "CATALOG_LOCK_BUSY_SECONDS",
     "CATALOG_LOCK_TTL_SECONDS",
     "CATALOG_REFRESH_SECONDS",
     "CATALOG_RETRY_SECONDS",
+    "HEARTBEAT_SECONDS",
     "IDLE_SLEEP_SECONDS",
     "LEASE_SECONDS",
     "LIMITER_MAX_WAIT_SECONDS",
@@ -67,6 +77,7 @@ __all__ = [
     "LOGIN_LOCK_TTL_SECONDS",
     "MAX_VERIFY_PER_SLICE",
     "MIN_RECHECK_SECONDS",
+    "OFF_SALE_RECHECK_SECONDS",
     "PERMANENT_REFUSAL_RETRY_SECONDS",
     "PRICE_VERIFY_DEADLINE_SECONDS",
     "PRICE_VERIFY_FIRST_CHECK_SECONDS",

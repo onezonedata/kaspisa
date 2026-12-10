@@ -129,9 +129,9 @@ async def test_catalog_summary_counts(deps: ApiDeps, raw_engine: AsyncEngine) ->
         await seed_product(raw_engine, tenant, shop_id, tracked=index == 0)
     response = await client.get(f"/api/shops/{shop_id}/catalog-summary")
     assert response.status_code == 200, response.text
-    assert response.json() == {"total": 3, "tracked": 1}
+    assert response.json() == {"total": 3, "tracked": 1, "off_sale": 0}
     response = await client.get(f"/api/shops/{empty}/catalog-summary")
-    assert response.json() == {"total": 0, "tracked": 0}
+    assert response.json() == {"total": 0, "tracked": 0, "off_sale": 0}
 
     other = await signed_in(deps, email="b@example.com")
     foreign = await other.get(f"/api/shops/{shop_id}/catalog-summary")
@@ -152,7 +152,7 @@ async def test_catalog_summary_over_limit_still_has_numbers(
         await seed_product(raw_engine, tenant, shop_id)
     response = await client.get(f"/api/shops/{shop_id}/catalog-summary")
     assert response.status_code == 200, response.text
-    assert response.json() == {"total": 3, "tracked": 0}
+    assert response.json() == {"total": 3, "tracked": 0, "off_sale": 0}
 
 
 async def test_sync_while_worker_loads_is_conflict_and_rejected_sees_the_lock(

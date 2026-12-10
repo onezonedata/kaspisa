@@ -10,12 +10,19 @@ import asyncio
 import logging
 import re
 from collections.abc import Awaitable, Callable, Sequence
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 import httpx
 
-from kaspisa.db import Database, NotificationKind, TelegramTarget, TenantId
+from kaspisa.db import (
+    NOTIFICATIONS_OFF_BY_DEFAULT,
+    Database,
+    NotificationKind,
+    NotificationSetting,
+    TelegramTarget,
+    TenantId,
+)
 from kaspisa.security import DecryptionError
 
 logger = logging.getLogger("kaspisa.api")
@@ -92,6 +99,21 @@ async def send_message(client: httpx.AsyncClient, target: TelegramTarget, text: 
     raise TelegramError(reason)
 
 
+def kind_allowed(
+    kind: NotificationKind, row: NotificationSetting | None, occurred_at: datetime | None
+) -> bool:
+    """Выбор вида: идёт ли уведомление (ADR 0044, уточнение ADR 0049).
+
+    Строки нет - вид включён, если он не выключен по умолчанию. `enabled = false` - нет.
+    Событие не позже `changed_at` (случилось до включения) - нет. Без времени границы нет.
+    """
+    if row is None:
+        return kind not in NOTIFICATIONS_OFF_BY_DEFAULT
+    if not row.enabled:
+        return False
+    return occurred_at is None or occurred_at > row.changed_at
+
+
 class Notifier:
     """Отправка уведомлений арендатору; владеет одним клиентом `httpx` и фоновыми задачами."""
 
@@ -122,10 +144,11 @@ class Notifier:
     ) -> Delivery:
         """Читает настройки арендатора и выбор вида и отправляет; исключений не поднимает.
 
-        Единственное место, где при отправке читается выбор уведомлений (ADR 0044).
-        `"disabled"`: вид выключен или событие случилось не позже включения (`occurred_at` не
-        позже `changed_at` строки); запроса в Telegram нет. Событие без времени (`None`)
-        происходит в момент вызова и границей не отсекается.
+        Единственное место отправки, где читается выбор уведомлений (ADR 0044); проверку делает
+        `kind_allowed` (ADR 0049). `"disabled"`: вид выключен (или выключен по умолчанию и строки
+        нет) либо событие случилось не позже включения (`occurred_at` не позже `changed_at`
+        строки); запроса в Telegram нет. Событие без времени (`None`) происходит в момент вызова
+        и границей не отсекается.
         """
         try:
             async with self._database.tenant(tenant_id) as scope:
@@ -139,10 +162,29 @@ class Notifier:
             return "retry"
         if target is None:
             return "no_settings"
-        if choice is not None and (
-            not choice.enabled or (occurred_at is not None and occurred_at <= choice.changed_at)
-        ):
+        if not kind_allowed(kind, choice, occurred_at):
             return "disabled"
+        return await self._send_to(tenant_id, target, text)
+
+    async def deliver_text(self, tenant_id: TenantId, text: str) -> Delivery:
+        """Отправка текста без вида: выбор уже учтён по пометкам (сводка, ADR 0049).
+
+        Исходы те же, что у `deliver`, кроме `"disabled"`; исключений не поднимает.
+        """
+        try:
+            async with self._database.tenant(tenant_id) as scope:
+                target = await scope.telegram.get_target()
+        except DecryptionError:
+            logger.warning("telegram_token_unreadable tenant=%s", tenant_id)
+            return "final"
+        except Exception as exc:
+            logger.warning("telegram_send_failed: %s tenant=%s", type(exc).__name__, tenant_id)
+            return "retry"
+        if target is None:
+            return "no_settings"
+        return await self._send_to(tenant_id, target, text)
+
+    async def _send_to(self, tenant_id: TenantId, target: TelegramTarget, text: str) -> Delivery:
         error: TelegramError | None = None
         try:
             await self.send(target, text)
@@ -293,6 +335,124 @@ def text_stock_reset(title: str, points: tuple[str, ...]) -> str:
     )
 
 
+def text_reauth(merchant_uid: str | None) -> str:
+    """Б2: сессия Kaspi не работает дольше 10 минут."""
+    return (
+        f"kaspisa: магазин {_shop(merchant_uid)}: нужен повторный вход в Kaspi. "
+        "Бот не проверяет товары, пока вы не войдёте заново на странице «Настройки магазина»."
+    )
+
+
+def text_worker_idle(merchant_uid: str | None) -> str:
+    """Б3: обработчик не отмечался дольше 15 минут."""
+    return (
+        f"kaspisa: магазин {_shop(merchant_uid)}: обработчик не работает больше 15 минут, "
+        "товары не проверяются. Проверьте, что сервис запущен (docker compose ps)."
+    )
+
+
+def text_catalog_stale(merchant_uid: str | None) -> str:
+    """Б4: каталог не обновлялся больше 2 суток, последняя загрузка не удалась."""
+    return (
+        f"kaspisa: магазин {_shop(merchant_uid)}: каталог не обновлялся больше 2 суток, "
+        "последняя загрузка не удалась. Обновите каталог на странице «Товары»."
+    )
+
+
+def text_out_of_bounds(
+    merchant_uid: str | None,
+    title: str,
+    sku: str,
+    current_price: int,
+    min_price: int,
+    max_price: int,
+) -> str:
+    """Г9: текущая цена вне границ; верхняя граница называется рекомендованной ценой."""
+    name = _cut(_clean(title), 60)
+    article = _cut(_clean(sku), 40)
+    if current_price < min_price:
+        violation = f"текущая цена {current_price} тенге ниже минимальной {min_price} тенге"
+    else:
+        violation = f"текущая цена {current_price} тенге выше рекомендованной {max_price} тенге"
+    return (
+        f"kaspisa: магазин {_shop(merchant_uid)}, товар «{name}» (артикул {article}): "
+        f"{violation}. Бот такую цену не меняет. Исправьте цену в кабинете Kaspi "
+        "или измените границы цены товара в kaspisa."
+    )
+
+
+# Причины словами: те же формулировки, что у этих кодов в `frontend/src/i18n/ru.ts`.
+_REFUSAL_WORDS = {
+    "stock_counted": "товар с остатками, цену менять нельзя",
+    "unverified_store_state": "состояние складов не удалось проверить",
+    "price_mismatch": "цена в Kaspi не совпала с ожидаемой",
+    "preorder": "товар на предзаказе",
+    "archived": "товар в архиве",
+    "no_stores": "нет складов",
+    "stores_changed": "склады изменились",
+    "stale_listing": "карточка в Kaspi устарела",
+    "model_missing": "модель товара не найдена",
+    "snapshot_mismatch": "состояние товара изменилось",
+    "invalid_prices": "некорректные цены",
+}
+_SKIP_WORDS = {
+    "listing_missing": "товара нет в списке товаров кабинета Kaspi",
+    "own_price_unknown": (
+        "цены товара в городах кабинета разные, а города сверки среди них нет — "
+        "своя цена неизвестна"
+    ),
+    "engine_rejected": "бот не смог рассчитать цену по данным товара",
+    "response_format": "Kaspi ответил в неожиданном формате",
+    "kaspi_error": "ошибка запроса к Kaspi",
+}
+_PERMANENT = "permanent:"
+
+
+def refusal_words(code: str) -> str:
+    """Причина отказа записи словами; приставка «постоянного» отказа отбрасывается."""
+    base = code.removeprefix(_PERMANENT)
+    return _REFUSAL_WORDS.get(base, _cut(_clean(base), 60))
+
+
+def skip_words(code: str) -> str:
+    """Причина пропуска проверки словами; неизвестный код выводится как есть."""
+    return _SKIP_WORDS.get(code, _cut(_clean(code), 60))
+
+
+def goods(count: int) -> str:
+    """Число с формой слова «товар»: 1 товар, 2-4 товара, 5+ и 11-14 товаров."""
+    last, tens = count % 10, count % 100
+    if 11 <= tens <= 14:
+        word = "товаров"
+    elif last == 1:
+        word = "товар"
+    elif 2 <= last <= 4:
+        word = "товара"
+    else:
+        word = "товаров"
+    return f"{count} {word}"
+
+
+def product_name(title: str) -> str:
+    """Название товара для сообщений: без управляющих символов, не длиннее 60 знаков."""
+    return _cut(_clean(title), 60)
+
+
+def text_digest(merchant_uid: str | None, lines: Sequence[str], tail: str | None) -> str:
+    """Сводка по товарам одного магазина: строка на товар и, если есть, строка «и ещё N»."""
+    parts = [f"kaspisa: магазин {_shop(merchant_uid)}, события по товарам:", *lines]
+    if tail is not None:
+        parts.append(tail)
+    parts.append("Выключить отдельные сообщения можно на странице «Уведомления».")
+    return "\n".join(parts)
+
+
+def text_daily(merchant_uid: str | None, day: date, lines: Sequence[str]) -> str:
+    """Дневная сводка Г12: заголовок с датой по времени Астаны и строки состава."""
+    head = f"kaspisa: магазин {_shop(merchant_uid)}, сводка за {day:%d.%m}."
+    return "\n".join([head, *lines])
+
+
 def text_new_version(current: str, latest: str, url: str) -> str:
     return f"kaspisa: доступна новая версия {latest}, у вас {current}. {url}"
 
@@ -320,7 +480,7 @@ def text_user_removed(email: str) -> str:
 
 _KIND_TITLES: dict[NotificationKind, str] = {
     NotificationKind.NEW_DEVICE: "Вход с нового устройства",
-    NotificationKind.MIN_PRICE_LOWERED: "Снижена или задана минимальная цена",
+    NotificationKind.MIN_PRICE_LOWERED: "Минимальная цена снижена больше чем на 20%",
     NotificationKind.BOT_LIVE: "Бот переведён в режим «Работает»",
     NotificationKind.USER_ADDED: "Добавлен пользователь",
     NotificationKind.USER_REMOVED: "Удалён пользователь",
@@ -328,6 +488,29 @@ _KIND_TITLES: dict[NotificationKind, str] = {
     NotificationKind.BOT_HALTED: "Бот остановлен",
     NotificationKind.NEW_VERSION: "Вышла новая версия",
     NotificationKind.STOCK_RESET: "Товар выключен: Kaspi сбросил остаток",
+    NotificationKind.REAUTH_NEEDED: "Нужен повторный вход в Kaspi",
+    NotificationKind.WORKER_IDLE: "Обработчик не работает",
+    NotificationKind.CATALOG_STALE: "Каталог не обновился",
+    NotificationKind.WRITE_REFUSED: "Запись цены отклонена",
+    NotificationKind.WRITE_UNCONFIRMED: "Итог записи цены неизвестен",
+    NotificationKind.PRODUCT_MISSING: "Товар пропал из кабинета",
+    NotificationKind.CHECK_FAILING: "Проверка товара не проходит",
+    NotificationKind.RECOMMENDED_NO_COMPETITORS: "Рекомендованная цена: конкурентов нет",
+    NotificationKind.RECOMMENDED_ALL_AT_MIN: (
+        "Рекомендованная цена: все конкуренты достигли минимальной"
+    ),
+    NotificationKind.RECOMMENDED_BY_OPTION: (
+        "Рекомендованная цена: по настройке «Поставить рекомендованную»"
+    ),
+    NotificationKind.CAPPED_AT_RECOMMENDED: "Цена ограничена рекомендованной",
+    NotificationKind.MIN_BY_OPTION: "Минимальная цена: по настройке «Опустить до минимальной»",
+    NotificationKind.MIN_FLOOR: "Минимальная цена: дальше снижать некуда",
+    NotificationKind.NOT_FIRST_PLACE: "Бот борется не за первое место",
+    NotificationKind.OWN_OFFER_MISSING: "Своего магазина нет в карточке",
+    NotificationKind.PRICE_OUT_OF_BOUNDS: "Текущая цена вне границ",
+    NotificationKind.BOUNDS_MISSING: "У отслеживаемого товара не заданы границы",
+    NotificationKind.COMPETITORS_UNSEEN: "Конкуренты не прочитаны",
+    NotificationKind.DAILY_SUMMARY: "Сводка за день",
 }
 
 

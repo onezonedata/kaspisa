@@ -53,7 +53,7 @@ from kaspisa.api.telegram import (
     text_settings_changed,
     text_settings_deleted,
 )
-from kaspisa.db import NO_SHOP, NotificationKind, TenantId
+from kaspisa.db import NO_SHOP, NOTIFICATIONS_OFF_BY_DEFAULT, NotificationKind, TenantId
 from kaspisa.security import KeyRing, Secret, SecretCipher, SecretContext, SecretField
 
 __all__ = [
@@ -76,6 +76,10 @@ GROUP_A = [
     K.USER_REMOVED,
     K.SHOP_ADDED_REMOVED,
 ]
+
+
+NINE = list(K)[:9]  # виды этапа 28; остальные добавил этап 30
+DEFAULTS = {k.value: k not in NOTIFICATIONS_OFF_BY_DEFAULT for k in K}
 
 
 def body(**values: bool) -> dict[str, dict[str, bool]]:
@@ -131,8 +135,8 @@ async def test_get_defaults_and_member_access_and_isolation(
     await choose(deps, other, K.BOT_HALTED, False, clock_of(deps).now)
     response = await member.get(PATH)
     assert response.status_code == 200
-    assert response.json() == {"settings": {k.value: True for k in K}}
-    assert len(response.json()["settings"]) == 9
+    assert response.json() == {"settings": DEFAULTS}
+    assert len(response.json()["settings"]) == 28
     assert response.json()["settings"]["shop_added_removed"] is True
     assert "telegram_settings_changed" not in response.text
     await choose(deps, tenant, K.STOCK_RESET, False, clock_of(deps).now)
@@ -245,10 +249,10 @@ async def test_disable_all_nine_still_sends_message(deps: ApiDeps, raw_engine: A
     client, tenant = await owner(deps, raw_engine, confirmed=True)
     with respx.mock(assert_all_called=False) as mock:
         mock.post(url_of(T)).respond(200)
-        response = await client.put(PATH, json={"settings": {k.value: False for k in K}})
+        response = await client.put(PATH, json={"settings": {k.value: False for k in NINE}})
         assert response.status_code == 200
         messages = sent_messages(mock)
-    assert [m.text for m in messages] == [titles(*K)]
+    assert [m.text for m in messages] == [titles(*NINE)]
     assert all(not enabled for enabled, _ in (await stored(raw_engine, tenant)).values())
     assert len(await stored(raw_engine, tenant)) == 9
     assert messages[0].text.index("«Добавлен или удалён магазин»") > messages[0].text.index(
@@ -330,7 +334,7 @@ async def test_rejected_a6_body_leaves_telegram_notice_working(
         assert saved.status_code == 200
         await notifier_of(deps).drain()
         assert sent_messages(mock) == [Sent(T, "42", text_settings_changed())]
-    assert (await client.get(PATH)).json() == {"settings": {k.value: True for k in K}}
+    assert (await client.get(PATH)).json() == {"settings": DEFAULTS}
     assert await stored(raw_engine, tenant) == {}
 
 
@@ -339,7 +343,7 @@ async def test_telegram_not_configured(deps: ApiDeps, raw_engine: AsyncEngine) -
     client = await signed_in(deps)
     got = await client.get(PATH)
     assert got.status_code == 200
-    assert got.json() == {"settings": {k.value: True for k in K}}
+    assert got.json() == {"settings": DEFAULTS}
     tenant = TenantId(await tenant_of(raw_engine, "a@example.com"))
     when = at(deps, -300)
     await choose(deps, tenant, K.BOT_HALTED, False, when)
@@ -354,7 +358,7 @@ async def test_telegram_not_configured(deps: ApiDeps, raw_engine: AsyncEngine) -
         assert route.call_count == 0
     assert await stored(raw_engine, tenant) == {"bot_halted": (False, when)}
     assert await journal(raw_engine) == []
-    expected = {k.value: True for k in K}
+    expected = dict(DEFAULTS)
     expected["bot_halted"] = False
     assert (await client.get(PATH)).json() == {"settings": expected}
 
@@ -831,7 +835,7 @@ async def test_events_of_choice_are_tenant_scoped(deps: ApiDeps, raw_engine: Asy
     assert [e["changes"] for e in mine] == [[{"field": "bot_halted", "old": "on", "new": "off"}]]
     theirs = (await other_client.get("/api/events")).json()
     assert "notifications_changed" not in {e["kind"] for e in theirs}
-    assert (await other_client.get(PATH)).json() == {"settings": {k.value: True for k in K}}
+    assert (await other_client.get(PATH)).json() == {"settings": DEFAULTS}
     assert await stored(raw_engine, other) == {}
     assert set(await stored(raw_engine, tenant)) == {"bot_halted"}
 
@@ -854,7 +858,7 @@ async def test_delete_telegram_keeps_choice(deps: ApiDeps, raw_engine: AsyncEngi
     shop2 = await shop_of(deps, raw_engine, tenant, "30002")
     shop3 = await shop_of(deps, raw_engine, tenant, "30003")
     await halt(deps, tenant, shop, "login_errors", base - timedelta(seconds=60))
-    expected = {k.value: True for k in K}
+    expected = dict(DEFAULTS)
     expected["new_device"] = False
     expected["bot_halted"] = False
 

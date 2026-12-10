@@ -17,11 +17,13 @@ from kaspisa.db import (
     ConstraintViolationError,
     Database,
     NotFoundError,
+    NotificationStateRepository,
     OwnerEventKind,
     OwnerEventRepository,
     PriceChangeRepository,
     PriceChangeResult,
     PriceWriteRepository,
+    ProductNoticeRepository,
     ProductRepository,
     ShopRepository,
     TelegramRepository,
@@ -57,6 +59,11 @@ CHECKED: dict[type, set[str]] = {
         "defer_catalog",
         # блокировка строки арендатора (этап 20): изоляция — test_db_single_shop.py
         "lock_owner",
+        # уведомления (этап 30): изоляция — test_db_notices.py
+        "touch_worker",
+        "mark_reauth_notified",
+        "mark_idle_notified",
+        "mark_catalog_notified",
     },
     ProductRepository: {
         "add",
@@ -72,6 +79,12 @@ CHECKED: dict[type, set[str]] = {
         "touch_checked",
         "set_refusal",
         "clear_refusal",
+        "clear_bonus_marks",  # изоляция: test_api_seller_bonus.py (чужой арендатор не затронут)
+        "notice_rows",  # изоляция: test_db_notices.py
+        "notice_row",  # изоляция: test_db_notices_steps.py
+        "count_off_sale",  # изоляция: test_db_off_sale.py
+        "mark_availability_checked",  # изоляция: test_db_off_sale.py
+        "hide_absent",  # изоляция: test_db_off_sale.py
     },
     PriceChangeRepository: {
         "add",
@@ -80,8 +93,32 @@ CHECKED: dict[type, set[str]] = {
         "set_result",
         "count_sent_since",
         "has_sent_since",
+        "last_sent",  # изоляция: test_db_seller_bonus_repos.py
         "quota_free_at",
         "discard_unsent",
+        "pending_notices",  # изоляция: test_db_notices.py
+        "clear_notice",
+        "applied_since",
+        "restore_notice",  # изоляция: test_db_notices_digest.py
+    },
+    ProductNoticeRepository: {  # изоляция: test_db_notices.py
+        "get",
+        "list_active",
+        "list_unhandled",  # изоляция: test_db_notices_steps.py
+        "upsert",
+        "deactivate",
+        "mark_handled",
+        "delete_stale",
+        "record_sent",  # изоляция: test_db_notices_digest.py
+        "recent_sent",
+    },
+    NotificationStateRepository: {  # изоляция: test_db_notices.py
+        "get",
+        "create",
+        "set_observed_at",
+        "set_digest_at",
+        "set_daily_on",
+        "delete",
     },
     PriceWriteRepository: {
         "get",
@@ -302,6 +339,7 @@ async def test_system_scope(database: Database, two_tenants: TwoTenants) -> None
             "mark_version_notified",
             "pending_stock_reset_notices",
             "mark_stock_reset_notified",
+            "all_tenants",  # список без данных арендаторов: test_db_notices.py
         }
 
 

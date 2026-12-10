@@ -201,28 +201,19 @@ async def test_own_shop_absent_and_second_page(deps: ApiDeps, raw_engine: AsyncE
         raw_engine, env.tenant, env.shop_id, master_sku=MASTER, current_price=3100
     )
     with _mock() as mock:
-        second = {
-            "offers": [
-                {
-                    "merchantId": f"9010001{i}",
-                    "merchantName": f"Магазин {i}",
-                    "price": 5000 + 100 * (i - 1),
-                }
-                for i in range(1, 5)
-            ],
-            "total": 12,
-        }
-        route = mock.post(OFFERS_URL).mock(
-            side_effect=[
-                httpx.Response(200, json=_page(total=12)),
-                httpx.Response(200, json=second),
-            ]
-        )
+        route = mock.post(OFFERS_URL).mock(return_value=httpx.Response(200, json=_page(total=25)))
         response = await env.post(other)
     assert response.status_code == 200, response.text
     body = response.json()
-    assert [json.loads(c.request.content)["page"] for c in route.calls] == [0, 1]
-    assert _numbers(body) == (3100, None, 11, 12, 2643)
+    # Т26: одна страница из 20, второй нет; своего нет, карточка длиннее 20 - «20+»
+    assert [json.loads(c.request.content)["page"] for c in route.calls] == [0]
+    assert json.loads(route.calls[0].request.content)["limit"] == 20
+    assert _numbers(body) == (3100, None, 20, 25, 2643)
+    # метки недостижимых продавцов «Узнать цены» не трогает
+    marks = await sql_scalar(
+        raw_engine, "SELECT bonus_unreachable::text FROM product WHERE id = :i", i=other
+    )
+    assert marks == "[]"
 
 
 async def test_read_without_own_offer_keeps_min_guard(
@@ -579,7 +570,8 @@ async def test_read_keeps_skip_and_refusal_columns(deps: ApiDeps, raw_engine: As
     await sql_exec(
         raw_engine,
         "UPDATE product SET tracked = true, skip_reason = 'listing_missing', skipped_at = :t, "
-        "refusal_reason = 'no_stores', refusal_since = :t, retry_at = :r WHERE id = :id",
+        "skip_since = :t, refusal_reason = 'no_stores', refusal_since = :t, retry_at = :r "
+        "WHERE id = :id",
         t=env.deps.clock(),
         r=env.deps.clock(),
         id=env.product_id,

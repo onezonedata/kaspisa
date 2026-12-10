@@ -78,7 +78,7 @@ test("вход, магазин, товар, журнал, выход", async ({ 
   await expect(syncButton).toBeDisabled();
   release();
   await expect(
-    page.getByText(fill(t.ui.syncDone, { added: 3, updated: 0, missing: 0 })),
+    page.getByText(fill(t.ui.syncDone, { added: 3, updated: 0, hidden: 0 })),
   ).toBeVisible();
   await expect(page.getByText(/Товаров в каталоге: 3,/)).toBeVisible();
 

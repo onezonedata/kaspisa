@@ -71,7 +71,8 @@ async def test_warehouse_city_price_competes_in_reconciliation_city(
     assert await run_one_slice(p.ctx, p.database)
     assert p.client.offers_cities == [CITY_ID]  # конкуренты - из карточки города сверки
     position, count, first, checked = await _observation(rig, p)
-    assert (position, count, first) == (2, 2, 95)
+    # место - номер строки в ответе Kaspi (ADR 0048): заглушка ставит свой магазин первым
+    assert (position, count, first) == (1, 2, 95)
     assert checked is not None
     # запись - во все города строки, города сверки среди них нет
     _, prices = p.client.sent[0]

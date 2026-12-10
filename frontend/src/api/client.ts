@@ -2,6 +2,7 @@
 import type { paths } from "./schema";
 import type {
   BulkChanges,
+  BulkResult,
   CatalogSummaryOut,
   ConnectResult,
   ErrorOut,
@@ -229,7 +230,7 @@ export const updateProduct = (id: string, productId: number, patch: Partial<Prod
 export const readPrices = (id: string, productId: number) =>
   request<Product>("POST", `${shopPath(id)}/products/${productId}/price-read`);
 export const bulkUpdate = (id: string, productIds: number[], changes: Partial<BulkChanges>) =>
-  request<{ updated: number }>("PATCH", `${shopPath(id)}/products`, {
+  request<BulkResult>("PATCH", `${shopPath(id)}/products`, {
     product_ids: productIds,
     changes,
   });

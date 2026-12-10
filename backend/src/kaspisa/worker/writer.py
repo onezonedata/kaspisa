@@ -126,6 +126,7 @@ def _journal_fields(decision: Decision, competitor_name: str | None) -> dict[str
         "competitor_price": competitor.price if competitor else None,
         "capped_at_max": decision.capped_at_max,
         "skipped_competitors": 0,
+        "place": decision.place,  # данные для уведомления «не за первое место» (ADR 0049)
     }
 
 

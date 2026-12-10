@@ -299,7 +299,8 @@ def test_package_boundaries() -> None:
                 # API только читает флаг, который опубликовал обработчик (ADR 0024)
                 if name not in {"server_dry_run", "read_dry_run"}:
                     assert "dry_run" not in name.lower(), path
-    assert set(system_calls) <= {"auth.py", "reset_token.py", "add_user.py", "notifications.py"}
+    allowed = {"auth.py", "reset_token.py", "add_user.py", "notifications.py", "notice_steps.py"}
+    assert set(system_calls) <= allowed
 
 
 async def test_no_encryption_key_route(deps: ApiDeps, monkeypatch: pytest.MonkeyPatch) -> None:

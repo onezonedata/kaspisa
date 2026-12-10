@@ -79,11 +79,17 @@ async def test_skip_reason_with_time_constraint(connection: AsyncConnection) -> 
                 {"i": product},
             )
     await connection.execute(
-        text("UPDATE product SET skip_reason = 'x', skipped_at = now() WHERE id = :i"),
+        text(
+            "UPDATE product SET skip_reason = 'x', skipped_at = now(), skip_since = now() "
+            "WHERE id = :i"
+        ),
         {"i": product},
     )
     await connection.execute(
-        text("UPDATE product SET skip_reason = NULL, skipped_at = NULL WHERE id = :i"),
+        text(
+            "UPDATE product SET skip_reason = NULL, skipped_at = NULL, skip_since = NULL "
+            "WHERE id = :i"
+        ),
         {"i": product},
     )
     assert (

@@ -45,6 +45,10 @@ class KaspiApi(Protocol):
         self, session: KaspiSession, merchant_uid: str, sku: str
     ) -> ProductState: ...
 
+    async def read_availability(
+        self, session: KaspiSession, merchant_uid: str, sku: str
+    ) -> bool | None: ...
+
     async def set_price(
         self, session: KaspiSession, product: ProductSnapshot, city_prices: Mapping[str, int]
     ) -> PriceWriteReceipt: ...

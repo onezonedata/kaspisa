@@ -37,6 +37,18 @@ describe("CatalogSummary (Т26)", () => {
     expect(screen.getByText(/Товаров в каталоге: 272/)).toBeInTheDocument();
   });
 
+  it("снято с продажи: строка при M > 0, при нуле её нет (Т47)", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { total: 302, tracked: 1, off_sale: 15 }));
+    const shown = render(<CatalogSummary shop={shop()} />);
+    expect(await screen.findByText("Снято с продажи: 15")).toBeInTheDocument();
+    shown.unmount();
+
+    fetchMock.mockResolvedValue(jsonResponse(200, { total: 302, tracked: 1, off_sale: 0 }));
+    render(<CatalogSummary shop={shop()} />);
+    await screen.findByText(/Товаров в каталоге: 302/);
+    expect(screen.queryByText(/Снято с продажи/)).toBeNull();
+  });
+
   it("каталог не загружен — подсказка, запроса сводки нет", () => {
     render(<CatalogSummary shop={shop({ catalog_synced_at: null })} />);
     expect(screen.getByText(t.ui.catalogNotLoaded)).toBeInTheDocument();

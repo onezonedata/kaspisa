@@ -305,3 +305,15 @@ describe("не отслеживаемый товар: цифры и время �
     expect(lastCheckText(product)).toBeNull();
   });
 });
+
+describe("checkNotice: причины правила бонусов (Т38)", () => {
+  it.each(["bonus_step_down", "bonus_probe_up", "bonus_card_stale", "bonus_probe_paused"])(
+    "причина %s — текст, а не код",
+    (code) => {
+      const product = makeProduct({ tracked: true, min_price: 600, max_price: 800, decision_reason: code });
+      const notice = checkNotice(product);
+      expect(notice).toContain(t.reason[code as keyof typeof t.reason]);
+      expect(notice).not.toContain(code);
+    },
+  );
+});

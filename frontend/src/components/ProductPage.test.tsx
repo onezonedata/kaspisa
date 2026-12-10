@@ -122,6 +122,38 @@ describe("ProductPage (Т35, Т38)", () => {
     expect(screen.queryByText(/последняя проверка/)).toBeNull();
   });
 
+  it("off_sale_at — строка «Снят с продажи», переключатель отслеживания недоступен (Т49)", async () => {
+    const at = "2026-11-20T09:30:00Z";
+    serve(makeProduct({ off_sale_at: at }));
+    render(<ProductPage />);
+    await screen.findByRole("heading", { name: P.title });
+    expect(screen.getByText(new RegExp(`Снят с продажи ${formatDateTime(at)}`))).toBeInTheDocument();
+    expect(screen.getByText(/Товар скрыт из списка/)).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: t.ui.trackedLabel })).toBeDisabled();
+  });
+
+  it("без off_sale_at — строки нет, переключатель доступен (Т49)", async () => {
+    serve(makeProduct());
+    render(<ProductPage />);
+    await screen.findByRole("heading", { name: P.title });
+    expect(screen.queryByText(/Снят с продажи/)).toBeNull();
+    expect(screen.getByRole("checkbox", { name: t.ui.trackedLabel })).toBeEnabled();
+  });
+
+  it("409 product_off_sale при включении — текст из ru.ts (Т49)", async () => {
+    fetchMock.mockImplementation((url: unknown, init?: RequestInit) => {
+      if (isJournal(url)) return Promise.resolve(jsonResponse(200, { items: [] }));
+      if (init?.method === "PATCH") return Promise.resolve(jsonResponse(409, { code: "product_off_sale" }));
+      return Promise.resolve(jsonResponse(200, makeProduct()));
+    });
+    render(<ProductPage />);
+    await screen.findByRole("heading", { name: P.title });
+    fireEvent.click(screen.getByRole("checkbox", { name: t.ui.trackedLabel }));
+    fireEvent.click(screen.getByRole("button", { name: t.ui.save }));
+    expect(await screen.findByText(t.errors.product_off_sale)).toBeInTheDocument();
+    expect(t.errors.product_off_sale).toBe("Товар снят с продажи: включить отслеживание нельзя");
+  });
+
   it("не отслеживается — строки «Проверка» нет", async () => {
     serve(makeProduct({ decision_reason: "out_of_bounds" }));
     render(<ProductPage />);

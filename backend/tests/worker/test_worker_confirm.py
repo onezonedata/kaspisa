@@ -35,7 +35,7 @@ from worker_testing import (
 from writer_testing import Prepared, add_open_writes, hold_lease, prepare
 
 from kaspisa.db import Database
-from kaspisa.kaspi.models import PriceVerification
+from kaspisa.kaspi.models import ListedProduct, PriceVerification
 
 
 def at(seconds: int) -> datetime:
@@ -756,11 +756,16 @@ async def _sent_stock(rig: Rig, redis: Redis, prefix: str, stock: int | None) ->
 
 
 def _verdict(
-    *, applied: bool, stores: tuple[str, ...] = (), mismatch: bool = False
+    *,
+    applied: bool,
+    stores: tuple[str, ...] = (),
+    mismatch: bool = False,
+    row: ListedProduct | None = None,
 ) -> PriceVerification:
+    """`row` - строка товара в ответе проверки; без неё строки нет (этап 31: ошибка ждёт 600 с)."""
     mismatches: dict[str, tuple[int, int | None]] = {CITY_ID: (94, 95)} if mismatch else {}
     return PriceVerification(
-        applied=applied, listing=None, mismatches=mismatches, store_anomalies=stores
+        applied=applied, listing=row, mismatches=mismatches, store_anomalies=stores
     )
 
 
@@ -902,7 +907,8 @@ async def test_unapplied_counted_write_halts_on_store_anomalies(
 ) -> None:
     p = await _sent_stock(rig, redis_client, redis_prefix, stock)
     await _checks_until_300(p)
-    p.client.verify_results = [_verdict(applied=False, stores=("S1",), mismatch=True)]
+    row = listed_product(p.sku, p.shop.merchant_uid, 95, stock_count=stock)
+    p.client.verify_results = [_verdict(applied=False, stores=("S1",), mismatch=True, row=row)]
     await _verify(p, 300)
     counted = stock == 5
     assert p.client.verified_settled[-1] is counted

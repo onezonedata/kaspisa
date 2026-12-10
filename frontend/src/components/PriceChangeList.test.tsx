@@ -21,6 +21,25 @@ const rows = (n: number, from = 1) =>
 const reply = (items: ReturnType<typeof rows>) =>
   fetchMock.mockImplementation(() => Promise.resolve(jsonResponse(200, { items })));
 
+describe("PriceChangeList: причины правила бонусов (Т38)", () => {
+  it.each(["bonus_step_down", "bonus_probe_up", "bonus_recommended", "bonus_next_place", "bonus_probe_paused"])(
+    "причина %s — текст словаря",
+    async (code) => {
+      reply([makePriceChange({ reason: code })]);
+      render(<PriceChangeList shopId={SHOP} />);
+      expect(await screen.findByText(t.reason[code as keyof typeof t.reason])).toBeInTheDocument();
+    },
+  );
+});
+
+describe("PriceChangeList: причина off_sale (Т59)", () => {
+  it("строка выключения показывает подпись причины", async () => {
+    reply([makePriceChange({ reason: "off_sale", result: "no_change", old_price: 1500, new_price: 1500 })]);
+    render(<PriceChangeList shopId={SHOP} productId={5} />);
+    expect(await screen.findByText("Снят с продажи — отслеживание выключено")).toBeInTheDocument();
+  });
+});
+
 describe("PriceChangeList: строка (Т39)", () => {
   it("показывает цены, причину, подробности и результат", async () => {
     reply([

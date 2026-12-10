@@ -57,7 +57,7 @@ class KaspiClient:
         *,
         page_size: int = public.OFFERS_PAGE_SIZE,
     ) -> OffersPage:
-        """Продавцы карточки в городе: одна или две страницы (ADR 0016)."""
+        """Продавцы карточки в городе: одна страница в порядке Kaspi (ADR 0048)."""
         return await public.get_offers(
             self._transport, master_sku, city_id, merchant_uid, page_size
         )
@@ -75,6 +75,12 @@ class KaspiClient:
     async def get_product(self, session: KaspiSession, merchant_uid: str, sku: str) -> ProductState:
         """Свежее чтение товара."""
         return await cabinet.get_product(self._transport, session, merchant_uid, sku)
+
+    async def read_availability(
+        self, session: KaspiSession, merchant_uid: str, sku: str
+    ) -> bool | None:
+        """Товар в продаже (`True`), снят (`False`) или не найден (`None`, 404)."""
+        return await cabinet.read_availability(self._transport, session, merchant_uid, sku)
 
     async def set_price(
         self,

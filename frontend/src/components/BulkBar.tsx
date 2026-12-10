@@ -22,7 +22,7 @@ export function BulkBar({
 }: {
   shopId: string;
   selectedIds: number[];
-  onDone: (updated: number) => void;
+  onDone: (updated: number, skipped: number) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
@@ -45,7 +45,7 @@ export function BulkBar({
     setAsk(null);
     try {
       const result = await bulkUpdate(shopId, selectedIds, changes);
-      onDone(result.updated);
+      onDone(result.updated, result.skipped);
     } catch (e) {
       const apiError = e as ApiError;
       // Не ошибка, а просьба ввести пароль; после ввода правка повторяется один раз (ADR 0024).

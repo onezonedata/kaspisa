@@ -64,7 +64,7 @@ from kaspisa.kaspi import (
 )
 from kaspisa.kaspi.models import ListedProduct, OffersPage
 from kaspisa.security import DecryptionError, UnknownKeyError
-from kaspisa.worker.catalog import CatalogTooLargeError, load_catalog, merge_catalog
+from kaspisa.worker.catalog import CatalogTooLargeError, MergeResult, load_catalog, merge_catalog
 from kaspisa.worker.constants import RATE_LIMIT_PAUSE_MIN_SECONDS
 from kaspisa.worker.redis_limits import LimiterBusyError, LimiterUnavailableError
 
@@ -90,9 +90,7 @@ async def _result(
     shop_id: uuid.UUID,
     outcome: SyncOutcome,
     *,
-    added: int = 0,
-    updated: int = 0,
-    missing: int = 0,
+    merged: MergeResult | None = None,
     retry: int | None = None,
 ) -> SyncResult:
     """Ответ: магазин читается заново после записи (удалён - 404)."""
@@ -100,11 +98,13 @@ async def _result(
         shop = await scope.shops.get(shop_id)
     if shop is None:
         raise ApiError(404, "not_found")
+    merged = merged or MergeResult(0, 0, 0, False)
     return SyncResult(
         outcome=outcome,
-        added=added,
-        updated=updated,
-        missing=missing,
+        added=merged.added,
+        updated=merged.updated,
+        hidden=merged.hidden,
+        hiding_skipped=merged.hiding_skipped,
         retry_after_seconds=retry,
         shop=await build_shop_out(deps, shop),
     )
@@ -188,9 +188,7 @@ async def sync_products(shop_id: uuid.UUID, principal: CurrentPrincipal, deps: D
         principal,
         shop_id,
         stored.outcome,
-        added=stored.counts[0],
-        updated=stored.counts[1],
-        missing=stored.counts[2],
+        merged=stored.merged,
         retry=stored.retry,
     )
 
@@ -199,7 +197,7 @@ class _Stored(NamedTuple):
     """Итог шагов 4-6 загрузки: ответ строится позже, без блокировки."""
 
     outcome: SyncOutcome
-    counts: tuple[int, int, int]
+    merged: MergeResult | None
     retry: int | None
 
 
@@ -225,10 +223,10 @@ async def _store(
                     )
                 await scope.commit()
                 outcome, retry = _failure_outcome(failure)
-                counts = (0, 0, 0)
+                merged = None
             else:
                 try:
-                    counts = await merge_catalog(
+                    merged = await merge_catalog(
                         scope, shop_id, listed, limit=api_deps.CATALOG_MAX, now=deps.clock()
                     )
                 except CatalogTooLargeError:
@@ -239,7 +237,7 @@ async def _store(
         raise ApiError(409, "state_changed") from None
     except ConstraintViolationError:
         raise ApiError(409, "sync_in_progress") from None
-    return _Stored(outcome, counts, retry)
+    return _Stored(outcome, merged, retry)
 
 
 def _failure_outcome(failure: BaseException | None) -> tuple[SyncOutcome, int | None]:
@@ -266,7 +264,8 @@ async def list_products(
     async with deps.database.tenant(principal.tenant_id) as scope:
         if await scope.shops.get(shop_id) is None:
             raise ApiError(404, "not_found")
-        found = list(await _catalog(scope, shop_id))
+        # скрытые снятые с продажи не видны ни в списке, ни в поиске, ни в `total` (ADR 0050)
+        found = [p for p in await _catalog(scope, shop_id) if p.off_sale_at is None]
     needle = (q or "").strip().casefold()
     if needle:
         found = [p for p in found if needle in p.sku.casefold() or needle in p.title.casefold()]
@@ -434,6 +433,8 @@ async def update_product(
         if product is None or product.shop_id != shop_id:
             raise ApiError(404, "not_found")
         fields = body.model_fields_set
+        if body.tracked is True and "tracked" in fields and product.off_sale_at is not None:
+            raise ApiError(409, "product_off_sale")  # включить скрытый товар нельзя (ADR 0050)
         low = body.min_price if "min_price" in fields else product.min_price
         high = body.max_price if "max_price" in fields else product.max_price
         if low is not None and high is not None and low > high:
@@ -452,6 +453,7 @@ async def update_product(
             setattr(product, name, getattr(body, name))
         product.skip_reason = None  # любая правка товара снимает причину пропуска (ADR 0017)
         product.skipped_at = None
+        product.skip_since = None  # и начало серии пропусков (ADR 0049)
         _reset_decision(product, bounds)
         new_bounds = (product.min_price, product.max_price)
         if new_bounds != bounds and fields & {"min_price", "max_price"}:
@@ -501,12 +503,15 @@ async def update_products(
             locked.append(product)
         if bulk_is_dangerous(body.changes, BotMode(shop.bot_mode)):
             await ensure_password_confirmed(request, deps)
-        for product in locked:
+        # скрытые снятые с продажи товары пропускаются, остальные меняются (ADR 0051, Н8)
+        visible = [product for product in locked if product.off_sale_at is None]
+        for product in visible:
             bounds = (product.min_price, product.max_price)
             for name in body.changes.model_fields_set:
                 setattr(product, name, getattr(body.changes, name))
             product.skip_reason = None  # правка снимает причину пропуска (ADR 0017)
             product.skipped_at = None
+            product.skip_since = None  # и начало серии пропусков (ADR 0049)
             _reset_decision(product, bounds)
         await scope.commit()
-    return BulkResult(updated=len(locked))
+    return BulkResult(updated=len(visible), skipped=len(locked) - len(visible))

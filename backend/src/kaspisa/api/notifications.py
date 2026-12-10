@@ -22,10 +22,13 @@ from pydantic import BaseModel, Field, StringConstraints
 from kaspisa.api.deps import AdminPrincipal, ApiDeps, CurrentPrincipal, Deps, client_ip
 from kaspisa.api.errors import ApiError
 from kaspisa.api.guard import ensure_password_confirmed
+from kaspisa.api.notice_steps import notice_pass
+from kaspisa.api.notices import Warmup
 from kaspisa.api.schemas import NotificationSettingsIn, NotificationSettingsOut, _In
 from kaspisa.api.telegram import (
     Notifier,
     TelegramError,
+    kind_allowed,
     text_disabled_list,
     text_halted,
     text_new_version,
@@ -165,9 +168,12 @@ async def notification_loop(
 ) -> None:
     """Опрос остановок раз в `halt_every` секунд и версии раз в `version_every`."""
     next_version = 0.0
+    warmup = Warmup()
     while not stop.is_set():
         await _guarded(notify_halts, deps)
         await _guarded(notify_stock_resets, deps)
+        # посев, наблюдение, Г9, состояния магазина, сводка, Г12 (ADR 0049)
+        await notice_pass(deps, warmup)
         if time.monotonic() >= next_version:
             await _guarded(notify_new_version, deps)
             next_version = time.monotonic() + version_every
@@ -322,8 +328,8 @@ PASSWORD_TO_DISABLE = frozenset(
 
 
 def _values(rows: Mapping[NotificationKind, NotificationSetting]) -> dict[NotificationKind, bool]:
-    """Значения по всем видам; нет строки - вид включён."""
-    return {kind: rows[kind].enabled if kind in rows else True for kind in NotificationKind}
+    """Значения по всем видам; нет строки - умолчание вида (ADR 0049), без границы по времени."""
+    return {kind: kind_allowed(kind, rows.get(kind), None) for kind in NotificationKind}
 
 
 def _diff(

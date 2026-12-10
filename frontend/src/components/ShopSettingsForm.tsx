@@ -15,6 +15,7 @@ export interface ShopFormInput {
   cityId: string;
   defaultStep: string;
   botMode: BotMode;
+  sellerBonus: boolean;
 }
 
 export interface ShopFormErrors {
@@ -38,7 +39,12 @@ function toInput(shop: Shop): ShopFormInput {
     minReached: shop.min_reached,
     defaultStep: String(shop.default_step),
     botMode: shop.bot_mode,
+    sellerBonus: shop.seller_bonus,
   };
+}
+
+function stepUsed(input: ShopFormInput): boolean {
+  return input.strategy !== "match" || input.sellerBonus;
 }
 
 /** Только изменённые поля: сервер меняет лишь присланное, остальное не трогаем. */
@@ -52,13 +58,15 @@ export function shopPatch(
   if (input.strategy !== original.strategy) patch.strategy = input.strategy as Strategy;
   if (input.minReached !== original.min_reached) patch.min_reached = input.minReached as MinReached;
   if (input.botMode !== original.bot_mode) patch.bot_mode = input.botMode;
+  if (input.sellerBonus !== original.seller_bonus) patch.seller_bonus = input.sellerBonus;
 
   const city = input.cityId.trim();
   if (city !== "" && !/^[0-9]{1,32}$/.test(city)) errors.cityId = t.ui.cityInvalid;
   else if ((city === "" ? null : city) !== original.city_id) patch.city_id = city === "" ? null : city;
 
-  // При «Равняться на конкурента» шаг не используется: поле скрыто, значение не отправляется (ADR 0043).
-  if (input.strategy !== "match") {
+  // При «Равняться на конкурента» без бонусов продавца шаг не используется: поле скрыто,
+  // значение не отправляется (ADR 0043, ADR 0048).
+  if (stepUsed(input)) {
     const step = parseIntField(input.defaultStep, { optional: false });
     if (!step.ok) errors.defaultStep = parseErrorText(step);
     else if (step.value !== original.default_step) patch.default_step = step.value as number;
@@ -173,7 +181,7 @@ export function ShopSettingsForm({ shop, onShop }: { shop: Shop; onShop: (shop: 
         <small>{t.ui.cityDefaulted}</small>
       ) : null}
       {errors.cityId ? <p role="alert">{errors.cityId}</p> : null}
-      {input.strategy === "match" ? null : (
+      {stepUsed(input) ? (
         <>
           <label>
             {t.ui.defaultStepLabel}
@@ -185,7 +193,16 @@ export function ShopSettingsForm({ shop, onShop }: { shop: Shop; onShop: (shop: 
           </label>
           {errors.defaultStep ? <p role="alert">{errors.defaultStep}</p> : null}
         </>
-      )}
+      ) : null}
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={input.sellerBonus}
+          onChange={(e) => set("sellerBonus", e.target.checked)}
+        />
+        {t.ui.sellerBonusLabel}
+      </label>
+      <small>{t.ui.sellerBonusHint}</small>
       <fieldset>
         <legend>{t.ui.botModeLabel}</legend>
         {(["off", "dry_run", "live"] as const).map((mode) => (

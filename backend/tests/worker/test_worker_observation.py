@@ -5,9 +5,28 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from kaspisa.kaspi.models import Offer, OffersPage
-from kaspisa.pricing import MinReached, PricingSettings, Reason, Strategy, decide_price
-from kaspisa.worker.observation import more_offers_unseen, observe, to_pricing_offers
+from kaspisa.pricing import (
+    MinReached,
+    PricingSettings,
+    Reason,
+    Strategy,
+    Unreachable,
+    decide_price,
+)
+from kaspisa.pricing import (
+    Offer as PricingOffer,
+)
+from kaspisa.worker.observation import (
+    card_longer,
+    more_offers_unseen,
+    observe,
+    parse_unreachable,
+    position_of,
+    to_pricing_offers,
+)
 
 FIXTURES = Path(__file__).resolve().parents[3] / "docs" / "fixtures" / "kaspi"
 
@@ -31,10 +50,148 @@ def test_position_competitors_first_place() -> None:
         _offer("c", 120),
     ]
     result = observe(_page(offers, 30), own_merchant_id="own", own_price=100)
-    assert result.position == 3  # строго дешевле: 90 и 80
+    assert result.position == 3  # номер строки в ответе Kaspi
     assert result.position_over is None
     assert result.competitors_count == 29  # total без своего магазина
     assert result.first_place_price == 80
+
+
+def test_position_is_kaspi_row_number_not_price_rank() -> None:
+    """ADR 0048: продавец с ценой выше стоит выше нас - место по порядку Kaspi, не по цене."""
+    offers = [_offer("a", 1220), _offer("own", 1219), _offer("b", 1224)]
+    result = observe(_page(offers, 3), own_merchant_id="own", own_price=1219)
+    assert result.position == 2  # по цене было бы 1
+    assert result.first_place_price == 1219  # минимум по прочитанным (ADR 0048, Н7)
+
+
+def test_position_is_first_own_row() -> None:
+    """Две строки своего магазина: берётся первая (Н13)."""
+    offers = [_offer("a", 90), _offer("own", 100), _offer("own", 95)]
+    assert position_of(offers, "own") == 2
+    assert position_of([_offer("a", 90)], "own") is None
+
+
+@pytest.mark.parametrize(
+    ("total", "came", "own_row", "position", "over", "competitors"),
+    [
+        (22, 19, None, None, 20, 22),
+        (22, 19, 3, 3, None, 21),
+        (21, 19, None, None, 20, 21),
+        (21, 19, 19, 19, None, 20),
+        (21, 20, None, None, 20, 21),
+        (21, 20, 20, 20, None, 20),
+        (20, 19, None, None, None, 20),
+        (2, 1, 1, 1, None, 1),
+        (1, 1, 1, 1, None, 0),
+        (25, 0, None, None, None, 25),
+    ],
+)
+def test_count_and_place_when_page_is_short(
+    total: int,
+    came: int,
+    own_row: int | None,
+    position: int | None,
+    over: int | None,
+    competitors: int,
+) -> None:
+    """Т23: таблица 5.2 проекта - скрытый продавец делает страницу короче, чем `total`."""
+    offers = [_offer(f"m{i}", 100 + i) for i in range(came)]
+    if own_row is not None:
+        offers[own_row - 1] = _offer("own", 100 + own_row - 1)
+    seen = observe(_page(offers, total), own_merchant_id="own", own_price=500)
+    assert (seen.position, seen.position_over, seen.competitors_count) == (
+        position,
+        over,
+        competitors,
+    )
+    assert more_offers_unseen(_page(offers, total)) is (total > came)
+
+
+def test_card_longer() -> None:
+    """Т24: карточка длиннее страницы - `total` больше размера страницы, а не числа строк."""
+    assert not card_longer(_page([_offer("a", 1)], 20))
+    assert card_longer(_page([_offer("a", 1)], 21))
+    assert not card_longer(_page([], 0))
+
+
+def test_reordered_example_bot_sees_seller_above_with_higher_price() -> None:
+    """Т5 (в части обработчика): на примере с перестановкой продавец выше с ценой выше виден;
+    при включённой настройке решение - снижение на шаг, при выключенной - прежнее."""
+    page = OffersPage.model_validate(
+        json.loads((FIXTURES / "offers-reordered-browser-2026-12-07.json").read_text())
+    )
+    own = "90200102"
+    assert position_of(page.offers, own) == 2
+    offers = to_pricing_offers(page.offers)
+    assert offers[0].price > offers[1].price and offers[0].merchant_id != own
+
+    def settings(*, bonus: bool) -> PricingSettings:
+        return PricingSettings(
+            strategy=Strategy.BELOW,
+            min_reached=MinReached.NEXT_PLACE,
+            min_price=1100,
+            max_price=2000,
+            step=1,
+            own_merchant_id=own,
+            seller_bonus=bonus,
+        )
+
+    on = decide_price(1219, offers, settings(bonus=True), more_offers_unseen=True)
+    assert (on.new_price, on.reason) == (1218, Reason.BONUS_STEP_DOWN)
+    assert on.competitor == PricingOffer(merchant_id="90200101", price=1220)
+    off = decide_price(1219, offers, settings(bonus=False), more_offers_unseen=True)
+    assert off.new_price is None
+    assert off.reason is Reason.ALREADY_AT_TARGET
+
+
+def test_server_limit20_fixture() -> None:
+    """Снятый с сервера ответ на `limit: 20`: 20 строк, `total` 21, свой магазин - вторая строка."""
+    raw = json.loads((FIXTURES / "offers-server-2026-12-07-limit20.json").read_text())
+    page = OffersPage.model_validate(raw)
+    result = observe(page, own_merchant_id="90200002", own_price=1220)
+    assert (result.position, result.position_over) == (2, None)
+    assert result.competitors_count == 20
+    assert result.first_place_price == 1219
+    absent = observe(page, own_merchant_id="absent", own_price=1500)
+    assert (absent.position, absent.position_over) == (None, 20)
+
+
+def test_parse_unreachable_roundtrip() -> None:
+    raw = [
+        {"merchant_id": "k", "price": 1220, "min_price": 1100},
+        {"merchant_id": "z", "price": 1500, "min_price": 900},
+    ]
+    assert parse_unreachable(raw) == [Unreachable("k", 1220, 1100), Unreachable("z", 1500, 900)]
+    assert parse_unreachable([]) == []
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {},
+        "text",
+        None,
+        5,
+        [1],
+        [None],
+        [{"merchant_id": "k"}],
+        [{"merchant_id": "k", "price": 0, "min_price": 5}],
+        [{"merchant_id": "k", "price": 5, "min_price": 0}],
+        [{"merchant_id": "k", "price": "5", "min_price": 5}],
+        [{"merchant_id": "k", "price": True, "min_price": 5}],
+        [{"merchant_id": 7, "price": 5, "min_price": 5}],
+        [{"merchant_id": "", "price": 5, "min_price": 5}],
+        [{"merchant_id": "k", "price": 5.5, "min_price": 5}],
+        # один хороший элемент не спасает список с плохим
+        [
+            {"merchant_id": "k", "price": 5, "min_price": 5},
+            {"merchant_id": "z", "price": -1, "min_price": 5},
+        ],
+    ],
+)
+def test_parse_unreachable_corrupt_gives_empty(raw: object) -> None:
+    """Т33: любая ошибка формата даёт пустой список, исключения нет."""
+    assert parse_unreachable(raw) == []
 
 
 def test_alone_in_card() -> None:

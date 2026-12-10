@@ -21,6 +21,7 @@ export function makeShop(o: Partial<Shop> = {}): Shop {
     default_step: 1,
     catalog_synced_at: null,
     catalog_loading: false,
+    seller_bonus: false,
     ...o,
   };
 }
@@ -63,6 +64,7 @@ export function makeProduct(o: Partial<Product> = {}): Product {
     decision_target_price: null,
     decision_write: null,
     pending_write: null,
+    off_sale_at: null,
     ...o,
   };
 }

@@ -71,7 +71,7 @@ describe("ProductsPage: загрузка каталога над таблице�
       if (String(input).endsWith("/catalog-summary")) return Promise.resolve(summary());
       if (init?.method === "POST") {
         return Promise.resolve(
-          jsonResponse(200, { outcome: "synced", added: 1, updated: 0, missing: 0, shop: fresh }),
+          jsonResponse(200, { outcome: "synced", added: 1, updated: 0, hidden: 0, hiding_skipped: false, shop: fresh }),
         );
       }
       return Promise.resolve(jsonResponse(200, { items: [makeProduct()], total: 1 }));
@@ -86,7 +86,7 @@ describe("ProductsPage: загрузка каталога над таблице�
     await waitFor(() => expect(update).toHaveBeenCalledWith(fresh));
     await waitFor(() => expect(listCalls()).toHaveLength(2));
     expect(url(listCalls()[1])).toBe(url(listCalls()[0]));
-    expect(await screen.findByText(fill(t.ui.syncDone, { added: 1, updated: 0, missing: 0 }))).toBeVisible();
+    expect(await screen.findByText(fill(t.ui.syncDone, { added: 1, updated: 0, hidden: 0 }))).toBeVisible();
     expect(
       fetchMock.mock.calls.filter((c) => method(c) === "POST" && url(c) === `/api/shops/${SHOP}/products/sync`),
     ).toHaveLength(1);
@@ -109,6 +109,18 @@ describe("ProductsPage: счётчик каталога (Т35)", () => {
     renderPage(null);
     expect(await screen.findByText(fill(t.ui.productsCount, { total: 272, tracked: 5 }))).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: t.ui.productsTitle })).toBeInTheDocument();
+  });
+
+  it("снято с продажи рядом со счётчиком; при нуле строки нет (Т47)", async () => {
+    summary = () => jsonResponse(200, { total: 302, tracked: 1, off_sale: 15 });
+    const shown = renderPage(null);
+    expect(await screen.findByText("снято с продажи: 15")).toBeInTheDocument();
+    shown.unmount();
+
+    summary = () => jsonResponse(200, { total: 302, tracked: 1, off_sale: 0 });
+    renderPage(null);
+    await screen.findByText(fill(t.ui.productsCount, { total: 302, tracked: 1 }));
+    expect(screen.queryByText(/снято с продажи/)).toBeNull();
   });
 
   it("каталог слишком велик — только отслеживаемые", async () => {
@@ -138,7 +150,7 @@ describe("ProductsPage: счётчик каталога (Т35)", () => {
       if (String(input).endsWith("/catalog-summary")) return Promise.resolve(summary());
       if (init?.method === "POST") {
         return Promise.resolve(
-          jsonResponse(200, { outcome: "synced", added: 1, updated: 0, missing: 0, shop: connected }),
+          jsonResponse(200, { outcome: "synced", added: 1, updated: 0, hidden: 0, hiding_skipped: false, shop: connected }),
         );
       }
       return Promise.resolve(jsonResponse(200, { items: [makeProduct()], total: 1 }));

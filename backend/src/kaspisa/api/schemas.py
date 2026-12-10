@@ -166,6 +166,8 @@ class ShopSettingsIn(_In):
     min_reached: MinReached = MinReached.NEXT_PLACE
     city_id: Annotated[str, StringConstraints(pattern=r"^[0-9]{1,32}$")] | None = None
     default_step: int = Field(default=1, ge=1, le=PRICE_MAX)
+    # Правило бонусов продавца (ADR 0048); только настоящее логическое значение.
+    seller_bonus: StrictBool = False
     bot_mode: BotMode = BotMode.OFF
 
     @model_validator(mode="after")
@@ -189,6 +191,7 @@ class ShopOut(BaseModel):
     min_reached: str
     city_id: str | None
     default_step: int
+    seller_bonus: bool
     bot_mode: BotMode
     # Флаг `KASPISA_DRY_RUN` обработчика: `True` - запись запрещена всему серверу, `False` -
     # обработчик пишет цены у магазинов в режиме `live`, `None` - обработчик не отвечает.
@@ -204,6 +207,8 @@ class CatalogSummaryOut(BaseModel):
 
     total: int | None
     tracked: int | None
+    # Скрытые снятые с продажи товары; в `total` и `tracked` они не входят (ADR 0050).
+    off_sale: int | None
 
 
 class CodeIn(_In):
@@ -303,6 +308,8 @@ class ProductOut(BaseModel):
     decision_write: str | None
     # Место, за которое борется бот (ADR 0043); None - не борется или решения нет.
     decision_place: int | None
+    # Время, когда замечено снятие с продажи; у видимого товара None (ADR 0050).
+    off_sale_at: datetime | None
     pending_write: PendingWrite | None
 
 
@@ -313,6 +320,7 @@ class ProductPage(BaseModel):
 
 class BulkResult(BaseModel):
     updated: int
+    skipped: int  # скрытые снятые с продажи товары, которые массовое действие пропустило
 
 
 SyncOutcome = Literal["synced", "rejected", "temporary_error"]
@@ -322,7 +330,8 @@ class SyncResult(BaseModel):
     outcome: SyncOutcome
     added: int
     updated: int
-    missing: int
+    hidden: int  # скрыто снятых с продажи при этой загрузке
+    hiding_skipped: bool  # выдача подозрительно короткая: ничего не скрывалось
     retry_after_seconds: int | None
     shop: ShopOut
 

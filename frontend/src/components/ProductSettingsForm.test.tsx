@@ -267,6 +267,11 @@ describe("ProductSettingsForm: рекомендованная цена и шаг
     expect(screen.getByLabelText(t.ui.stepLabel)).toBeInTheDocument();
   });
 
+  it("match и включённая настройка бонусов — шаг виден (Т37)", () => {
+    inShell(makeShop({ strategy: "match", seller_bonus: true }));
+    expect(screen.getByLabelText(t.ui.stepLabel)).toBeInTheDocument();
+  });
+
   it("магазин оболочки другой — шаг виден", () => {
     inShell(makeShop({ id: "22222222-2222-4222-8222-222222222222", strategy: "match" }));
     expect(screen.getByLabelText(t.ui.stepLabel)).toBeInTheDocument();

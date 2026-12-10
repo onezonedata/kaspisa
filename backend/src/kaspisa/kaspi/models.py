@@ -99,6 +99,17 @@ class ProductState(_Model):
     cities: list[ProductCity] = Field(min_length=1)
 
 
+class ProductAvailability(_Model):
+    """Узкая модель чтения `edit-price`: только признак продажи.
+
+    Строгий `ProductState` требует город с ценой больше 0; на снятом товаре он мог бы дать
+    `ResponseFormatError`, и товар никогда не выключился бы.
+    """
+
+    sku: str
+    available: bool
+
+
 # --- запись цены ---
 
 

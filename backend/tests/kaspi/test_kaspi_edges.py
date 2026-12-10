@@ -161,20 +161,17 @@ async def test_list_products_empty_page_stops_even_if_total_is_larger(
     assert route.call_count == 3
 
 
-async def test_get_offers_sends_city_on_every_page(
+async def test_get_offers_sends_city_in_request(
     client: KaspiClient, mock_kaspi: respx.MockRouter
 ) -> None:
-    """`cityId` и `Referer` идут в каждом запросе страницы, не только в первом."""
+    """`cityId` и `Referer` идут в запросе страницы; страница одна (ADR 0048)."""
     offers: list[dict[str, Any]] = load_fixture("offers.json")["offers"]
     route = mock_kaspi.post(OFFERS_URL).mock(
-        side_effect=[
-            httpx.Response(200, json=synthetic_offers_page(offers[0:3], 7)),
-            httpx.Response(200, json=synthetic_offers_page(offers[3:6], 7)),
-        ]
+        return_value=httpx.Response(200, json=synthetic_offers_page(offers[0:3], 7))
     )
-    # Своего магазина нет на первой странице - читается вторая.
+    # Своего магазина на странице нет, `total` больше - второй страницы всё равно нет.
     await client.get_offers("900000005", "710000000", "absent", page_size=3)
-    assert route.call_count == 2
+    assert route.call_count == 1
     for call in route.calls:
         assert json.loads(call.request.content)["cityId"] == "710000000"
         assert call.request.headers["referer"].endswith("?c=710000000")

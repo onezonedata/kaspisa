@@ -16,9 +16,11 @@ from kaspisa.db.base import TenantId
 from kaspisa.db.errors import run_guarded
 from kaspisa.db.repositories import (
     NotificationSettingRepository,
+    NotificationStateRepository,
     OwnerEventRepository,
     PriceChangeRepository,
     PriceWriteRepository,
+    ProductNoticeRepository,
     ProductRepository,
     ShopRepository,
     TelegramRepository,
@@ -46,6 +48,8 @@ class TenantScope:
         self.owner_events = OwnerEventRepository(session, tenant_id)
         self.telegram = TelegramRepository(session, tenant_id, cipher_provider)
         self.notification_settings = NotificationSettingRepository(session, tenant_id)
+        self.product_notices = ProductNoticeRepository(session, tenant_id)
+        self.notification_state = NotificationStateRepository(session, tenant_id)
 
     async def commit(self) -> None:
         await run_guarded(self._session, self._session.commit)

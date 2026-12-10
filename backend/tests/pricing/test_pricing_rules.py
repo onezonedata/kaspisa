@@ -282,6 +282,8 @@ def test_no_change_reasons_closed_list() -> None:
         Reason.AT_MIN_PRICE,
         Reason.ALREADY_AT_TARGET,
         Reason.BOUNDS_MISSING,
+        Reason.BONUS_CARD_STALE,  # ADR 0048
+        Reason.BONUS_PROBE_PAUSED,
     }
     assert expected == NO_CHANGE_REASONS
 
@@ -303,7 +305,11 @@ def test_settings_have_no_switches() -> None:
         "max_price",
         "step",
         "own_merchant_id",
+        "seller_bonus",  # ADR 0048: единственный переключатель, по умолчанию выключен
     }
+    assert (
+        PricingSettings(Strategy.BELOW, MinReached.NEXT_PLACE, 1, 2, 1, "me").seller_bonus is False
+    )
 
 
 def test_decision_is_frozen_with_defaults() -> None:

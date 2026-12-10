@@ -46,6 +46,9 @@ export function ProductsPage() {
       <div className="page-head">
         <h1>{t.ui.productsTitle}</h1>
         {counter === null ? null : <span className="count">{counter}</span>}
+        {summary?.off_sale ? (
+          <span className="count">{fill(t.ui.offSaleCount, { n: summary.off_sale })}</span>
+        ) : null}
         {ownShop === null ? null : <CatalogSync shop={ownShop} onShop={onSynced} />}
       </div>
       <nav>

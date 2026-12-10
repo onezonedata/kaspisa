@@ -351,3 +351,24 @@ describe("словарь этапа 21 (Т40)", () => {
     expect(errorText(new ApiError(429, code))).toBe(t.errors[code]);
   });
 });
+
+describe("словарь этапа 29 (Т38)", () => {
+  const texts = {
+    bonus_step_down: "продавец с ценой выше стоит выше нас — снижаем на шаг",
+    bonus_probe_up: "обошли продавца с ценой выше — пробуем поднять на шаг",
+    bonus_recommended: "на минимальной обойти продавца выше не удалось — поставлена рекомендованная",
+    bonus_next_place: "продавец выше недостижим на минимальной цене — цена рассчитана без него",
+    bonus_card_stale: "карточка Kaspi ещё не показала нашу цену — ждём",
+    bonus_probe_paused: "проба поднять цену отложена: израсходована половина лимита изменений цены",
+  };
+
+  it.each(Object.entries(texts))("текст причины %s", (code, text) => {
+    expect(codeText(t.reason, code)).toBe(text);
+  });
+
+  it("название поля seller_bonus и пояснение флажка", () => {
+    expect(codeText(t.shopField, "seller_bonus")).toBe("Учитывать цену с бонусами продавца");
+    expect(t.ui.sellerBonusLabel).toBe("Учитывать цену с бонусами продавца");
+    expect(t.ui.sellerBonusHint).toContain("снижает цену на шаг за раз");
+  });
+});

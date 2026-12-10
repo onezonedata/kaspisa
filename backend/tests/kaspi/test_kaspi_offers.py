@@ -1,4 +1,4 @@
-"""`get_offers`: запрос, страницы (10 продавцов, не больше двух), ошибки (Т19-Т23)."""
+"""`get_offers`: запрос, одна страница (20 продавцов), ошибки (Т19-Т23)."""
 
 # ruff: noqa: F401, F811  (фикстуры импортируются из kaspi_fixtures; conftest.py здесь нельзя)
 
@@ -51,7 +51,7 @@ async def test_request_shape(client: KaspiClient, mock_kaspi: respx.MockRouter) 
     assert json.loads(request.content) == {
         "cityId": "710000000",
         "id": "900000005",
-        "limit": 10,
+        "limit": 20,
         "page": 0,
         "sortOption": "PRICE",
     }
@@ -76,41 +76,22 @@ async def test_own_on_first_page_reads_one_page(
     assert [o.merchant_id for o in result.offers] == [o["merchantId"] for o in page]
 
 
-async def test_own_on_second_page_reads_two_pages(
-    client: KaspiClient, mock_kaspi: respx.MockRouter
-) -> None:
-    """Т20а: своего магазина нет на первой странице - читается вторая, и только она."""
-    first = _sellers("a", 10, 100)
-    second = [*_sellers("b", 3, 200), _seller(OWN, 300), *_sellers("c", 6, 400)]
+async def test_own_absent_reads_one_page(client: KaspiClient, mock_kaspi: respx.MockRouter) -> None:
+    """Т2 (ADR 0048): своего магазина на странице нет, `total` 22 - ровно один запрос
+    (`limit` 20, `page` 0), возвращено то, что пришло; второй страницы нет."""
+    page = _sellers("a", 19, 100)
     route = mock_kaspi.post(URL).mock(
         side_effect=[
-            httpx.Response(200, json=synthetic_offers_page(first, 57)),
-            httpx.Response(200, json=synthetic_offers_page(second, 57)),
+            httpx.Response(200, json=synthetic_offers_page(page, 22)),
+            httpx.Response(200, json=synthetic_offers_page(_sellers("b", 3, 200), 22)),
         ]
     )
     result = await client.get_offers("900000005", "710000000", OWN)
-    assert [json.loads(c.request.content)["page"] for c in route.calls] == [0, 1]
-    assert [json.loads(c.request.content)["limit"] for c in route.calls] == [10, 10]
-    assert [o.merchant_id for o in result.offers] == [o["merchantId"] for o in first + second]
-    assert result.total == 57
-
-
-async def test_own_absent_reads_at_most_two_pages(
-    client: KaspiClient, mock_kaspi: respx.MockRouter
-) -> None:
-    """Т21: своего магазина нет на двух страницах - третья страница не читается."""
-    route = mock_kaspi.post(URL).mock(
-        side_effect=[
-            httpx.Response(200, json=synthetic_offers_page(_sellers("a", 10, 100), 57)),
-            httpx.Response(200, json=synthetic_offers_page(_sellers("b", 10, 200), 57)),
-            httpx.Response(200, json=synthetic_offers_page(_sellers("c", 10, 300), 57)),
-        ]
-    )
-    result = await client.get_offers("900000005", "710000000", OWN)
-    assert route.call_count == 2
-    assert len(result.offers) == 20
-    assert all(o.merchant_id != OWN for o in result.offers)
-    assert result.total == 57
+    assert route.call_count == 1
+    body = json.loads(route.calls.last.request.content)
+    assert (body["limit"], body["page"]) == (20, 0)
+    assert [o.merchant_id for o in result.offers] == [o["merchantId"] for o in page]
+    assert result.total == 22
 
 
 @pytest.mark.parametrize("total", [0, 4, 10])
@@ -171,20 +152,17 @@ async def test_calls_and_pages_separated_by_one_second(
     limiter: RecordingLimiter,
     fake_time: FakeTime,
 ) -> None:
-    """Т23: два вызова подряд и страницы одного вызова разделены паузой 1 с."""
-    offers: list[dict[str, Any]] = load_fixture("offers.json")["offers"]
+    """Т3: два вызова подряд разделены паузой 1 с; страниц внутри вызова нет."""
     mock_kaspi.post(URL).mock(
         side_effect=[
-            httpx.Response(200, json=synthetic_offers_page(offers[:4], 7)),
-            httpx.Response(200, json=synthetic_offers_page(offers[4:], 7)),
+            httpx.Response(200, json=load_fixture("offers.json")),
             httpx.Response(200, json=load_fixture("offers.json")),
         ]
     )
-    # Своего магазина ("Magazin5", пятый) на первой странице нет - читается вторая.
-    await client.get_offers("900000005", "710000000", "Magazin5", page_size=4)
+    await client.get_offers("900000005", "710000000", "Magazin5")
     await client.get_offers("900000005", "710000000", OWN)
     moments = [t for key, t in limiter.passed if key == "kaspi.kz"]
-    assert len(moments) == 3
+    assert len(moments) == 2
     assert all(b - a >= 1.0 for a, b in itertools.pairwise(moments))
 
 
@@ -248,3 +226,31 @@ async def test_offer_price_rejected(
     )
     with pytest.raises(ResponseFormatError):
         await client.get_offers("900000005", "710000000", "90100003")
+
+
+async def test_reordered_fixture_keeps_kaspi_order(
+    client: KaspiClient, mock_kaspi: respx.MockRouter
+) -> None:
+    """Т4: ответ с перестановкой (собран по данным браузера): порядок Kaspi сохранён,
+    на первой строке цена выше, чем на второй."""
+    page = load_fixture("offers-reordered-browser-2026-12-07.json")
+    mock_kaspi.post(URL).mock(return_value=httpx.Response(200, json=page))
+    result = await client.get_offers("900000005", "750000000", "90200102")
+    prices = [1220, 1219, 1220, 1224, 1279, 1290, 1300, 1400, 1720]
+    assert [o.price for o in result.offers] == prices
+    assert result.offers[0].price > result.offers[1].price
+    assert result.offers[1].merchant_id == "90200102"
+    assert result.total == 22
+
+
+async def test_server_limit20_fixture_total_exceeds_page(
+    client: KaspiClient, mock_kaspi: respx.MockRouter
+) -> None:
+    """Ответ с сервера на `limit: 20` (2026-12-07): 20 продавцов, `total` 21, один запрос."""
+    route = mock_kaspi.post(URL).mock(
+        return_value=httpx.Response(200, json=load_fixture("offers-server-2026-12-07-limit20.json"))
+    )
+    result = await client.get_offers("900000005", "750000000", "90100003")
+    assert route.call_count == 1
+    assert (len(result.offers), result.total) == (20, 21)
+    assert [o.price for o in result.offers] == sorted(o.price for o in result.offers)

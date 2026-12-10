@@ -9,6 +9,7 @@ from kaspisa.pricing.types import (
     PricingSettings,
     Reason,
     Strategy,
+    Unreachable,
 )
 
 __all__ = [
@@ -19,5 +20,6 @@ __all__ = [
     "PricingSettings",
     "Reason",
     "Strategy",
+    "Unreachable",
     "decide_price",
 ]

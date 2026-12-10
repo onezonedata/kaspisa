@@ -289,7 +289,7 @@ async def test_bulk_update(deps: ApiDeps, raw_engine: AsyncEngine) -> None:
         url, json={"product_ids": [second, first, second], "changes": {"tracked": True}}
     )
     assert ok.status_code == 200, ok.text
-    assert ok.json() == {"updated": 2}
+    assert ok.json() == {"updated": 2, "skipped": 0}
     assert (await _row(raw_engine, first))["tracked"] is True
     assert (await _row(raw_engine, second))["tracked"] is True
 

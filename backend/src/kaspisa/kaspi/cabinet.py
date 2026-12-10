@@ -27,6 +27,7 @@ from kaspisa.kaspi.models import (
     PriceUpdateRequest,
     PriceVerification,
     PriceWriteReceipt,
+    ProductAvailability,
     ProductListPage,
     ProductSnapshot,
     ProductState,
@@ -171,6 +172,29 @@ async def get_product(
     return state
 
 
+async def read_availability(
+    transport: Transport, session: KaspiSession, merchant_uid: str, sku: str
+) -> bool | None:
+    """Признак «товар в продаже» из `edit-price`; `None` - товара нет (404: удалён или сменился)."""
+    _require_authenticated(session)
+    reply = await transport.send(
+        "GET",
+        f"{MC_URL}/bff/offer-view/edit-price",
+        operation="read_availability",
+        retry=True,
+        merchant_uid=merchant_uid,
+        session=session,
+        headers=CABINET_HEADERS,
+        params={"m": merchant_uid, "s": sku},
+    )
+    if reply.status_code == 404:
+        return None
+    result = _parse_cabinet(reply, "read_availability", ProductAvailability)
+    if result.sku != sku:
+        raise ResponseFormatError("read_availability", ("sku",))
+    return result.available
+
+
 def _unverified_store_state(availability: ListedAvailability) -> bool:
     """Состояние точки списка, которое снятие не подтвердило (запись запрещена)."""
     count = availability.stock_count
@@ -247,7 +271,7 @@ def build_price_update(
     sku = state.sku
     if state.sku != listing.sku:
         raise WriteRefusedError(WriteRefusal.SNAPSHOT_MISMATCH, sku)
-    if listing.archived_at is not None:
+    if state.available is False or listing.available is False or listing.archived_at is not None:
         raise WriteRefusedError(WriteRefusal.ARCHIVED, sku)
     read_stocks: dict[str, int | None] = {}
     for city in state.cities:

@@ -195,9 +195,10 @@ export function ProductsTable({
         <BulkBar
           shopId={shopId}
           selectedIds={[...selected]}
-          onDone={(updated) => {
+          onDone={(updated, skipped) => {
             setSelected(new Set());
-            setBulkMessage(fill(t.ui.bulkDone, { n: updated }));
+            const done = fill(t.ui.bulkDone, { n: updated });
+            setBulkMessage(skipped > 0 ? `${done}. ${fill(t.ui.bulkSkippedOffSale, { n: skipped })}` : done);
             setOrderHint(false);
             reload();
           }}

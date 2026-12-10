@@ -20,6 +20,7 @@ def _shop(**overrides: object) -> Shop:
         "strategy": "match",
         "min_reached": "recommended",
         "default_step": 5,
+        "seller_bonus": False,
     }
     values.update(overrides)
     return Shop(**values)
@@ -36,6 +37,14 @@ def _product(**overrides: object) -> Product:
     }
     values.update(overrides)
     return Product(**values)
+
+
+def test_seller_bonus_comes_from_shop() -> None:
+    """ADR 0048: настройка бонусов продавца берётся из магазина, а не из товара."""
+    off = pricing_settings_for(_shop(), _product())
+    on = pricing_settings_for(_shop(seller_bonus=True), _product())
+    assert off is not None and on is not None
+    assert (off.seller_bonus, on.seller_bonus) == (False, True)
 
 
 def test_all_fields_come_from_the_right_columns() -> None:

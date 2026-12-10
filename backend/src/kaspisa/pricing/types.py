@@ -43,6 +43,16 @@ class Reason(StrEnum):
     ALREADY_AT_TARGET = "already_at_target"  # правило 6
     # Границы цены не заданы (ADR 0030). Движок её не возвращает: решение собирает обработчик.
     BOUNDS_MISSING = "bounds_missing"
+    # Правило бонусов продавца (ADR 0048); действует только при PricingSettings.seller_bonus.
+    BONUS_STEP_DOWN = (
+        "bonus_step_down"  # случай 1: цена на шаг ниже, продавец с ценой выше стоит выше
+    )
+    BONUS_PROBE_UP = "bonus_probe_up"  # случай 5: обошли, проба поднять цену на шаг
+    BONUS_RECOMMENDED = "bonus_recommended"  # случай 3: на минимальной обойти не удалось
+    BONUS_NEXT_PLACE = "bonus_next_place"  # случай 4: цена посчитана без недостижимого продавца
+    BONUS_CARD_STALE = "bonus_card_stale"  # карточка ещё не показала нашу цену, ждём
+    # Проба вверх отложена из-за квоты записи. Движок её не возвращает: решение собирает обработчик.
+    BONUS_PROBE_PAUSED = "bonus_probe_paused"
 
 
 # Закрытый список причин исхода «не менять» (ADR 0043); у каждой причины new_price is None.
@@ -54,6 +64,8 @@ NO_CHANGE_REASONS: frozenset[Reason] = frozenset(
         Reason.AT_MIN_PRICE,
         Reason.ALREADY_AT_TARGET,
         Reason.BOUNDS_MISSING,
+        Reason.BONUS_CARD_STALE,
+        Reason.BONUS_PROBE_PAUSED,
     }
 )
 
@@ -74,8 +86,22 @@ class PricingSettings:
     min_reached: MinReached
     min_price: int
     max_price: int  # рекомендованная цена: выше неё бот не ставит никогда
-    step: int  # используется только стратегией BELOW; валидируется всегда
+    step: int  # используется стратегией BELOW и правилом бонусов при любой стратегии
     own_merchant_id: str
+    seller_bonus: bool = False  # правило бонусов продавца (ADR 0048); по умолчанию выключено
+
+
+@dataclass(frozen=True, slots=True)
+class Unreachable:
+    """Метка «продавец недостижим на минимальной цене» (ADR 0048, случай 4).
+
+    price — цена продавца в момент метки, min_price — минимальная цена товара в тот момент.
+    Метку хранит обработчик между циклами; движок получает её на вход и возвращает в решении.
+    """
+
+    merchant_id: str
+    price: int
+    min_price: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,3 +128,5 @@ class Decision:
     competitor: Offer | None = None
     capped_at_max: bool = False
     place: int | None = None
+    # Метки недостижимых продавцов, которые обработчик сохраняет до следующего цикла.
+    unreachable: tuple[Unreachable, ...] = ()

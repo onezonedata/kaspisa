@@ -51,6 +51,7 @@ describe("ShopSettingsForm: режим бота (Т27)", () => {
       cityId: "750000000",
       defaultStep: String(shop.default_step),
       botMode,
+      sellerBonus: shop.seller_bonus,
     });
     expect(shopPatch(shop, input("dry_run")).patch).toEqual({});
     expect(shopPatch(shop, input("live")).patch).toEqual({ bot_mode: "live" });
@@ -205,9 +206,8 @@ describe("ShopSettingsForm: стратегия и опция с пояснени
   it("пояснение «следующего места» называет оба порога и число прочитанных продавцов (В3)", () => {
     expect(t.ui.minReachedNextPlaceHint).toContain("равна минимальной или ниже");
     expect(t.ui.minReachedNextPlaceHint).toContain("ниже минимальной");
-    expect(t.ui.minReachedNextPlaceHint).toContain(
-      "первые 10 продавцов карточки, при необходимости 20",
-    );
+    expect(t.ui.minReachedNextPlaceHint).toContain("первые 20 продавцов карточки");
+    expect(t.ui.minReachedNextPlaceHint).not.toContain("10 продавцов");
   });
 
   it("полей «Исключённые магазины» и «Автоповышение цены» нет", () => {
@@ -225,6 +225,7 @@ describe("ShopSettingsForm: стратегия и опция с пояснени
       cityId: "750000000",
       defaultStep: String(s.default_step),
       botMode: s.bot_mode,
+      sellerBonus: s.seller_bonus,
     };
     expect(shopPatch(s, base).patch).toEqual({});
     expect(shopPatch(s, { ...base, strategy: "match" }).patch).toEqual({ strategy: "match" });
@@ -263,6 +264,57 @@ describe("ShopSettingsForm: шаг скрыт при «Равняться» (Т6
     fireEvent.click(save());
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(sentBody(fetchMock)).toEqual({ strategy: "match" });
+  });
+});
+
+describe("ShopSettingsForm: бонусы продавца (Т36, Т37)", () => {
+  const shopWith = (extra: Partial<Shop> = {}) => makeShop({ city_id: "750000000", ...extra });
+
+  it("флажок выключен по умолчанию, пояснение видно", () => {
+    render(<Harness initial={shopWith()} />);
+    expect(screen.getByLabelText(t.ui.sellerBonusLabel)).not.toBeChecked();
+    expect(screen.getByText(t.ui.sellerBonusHint)).toBeInTheDocument();
+  });
+
+  it("включённая настройка отмечена; без правки seller_bonus не уходит", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, shopWith({ seller_bonus: true, bot_mode: "dry_run" })));
+    render(<Harness initial={shopWith({ seller_bonus: true })} />);
+    expect(screen.getByLabelText(t.ui.sellerBonusLabel)).toBeChecked();
+    pickMode("dry_run");
+    fireEvent.click(save());
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(sentBody(fetchMock)).toEqual({ bot_mode: "dry_run" });
+  });
+
+  it("клик по флажку делает форму изменённой и отправляет seller_bonus", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, shopWith({ seller_bonus: true })));
+    render(<Harness initial={shopWith()} />);
+    expect(save()).toBeDisabled();
+    fireEvent.click(screen.getByLabelText(t.ui.sellerBonusLabel));
+    expect(save()).toBeEnabled();
+    fireEvent.click(save());
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(sentBody(fetchMock)).toEqual({ seller_bonus: true });
+    expect(await screen.findByLabelText(t.ui.sellerBonusLabel)).toBeChecked();
+  });
+
+  it("шаг при «Равняться» виден, если настройка включена, и скрыт, если выключена", () => {
+    const { unmount } = render(<Harness initial={shopWith({ strategy: "match" })} />);
+    expect(screen.queryByLabelText(t.ui.defaultStepLabel)).toBeNull();
+    unmount();
+    render(<Harness initial={shopWith({ strategy: "match", seller_bonus: true })} />);
+    expect(screen.getByLabelText(t.ui.defaultStepLabel)).toBeInTheDocument();
+  });
+
+  it("при «Равняться» и включении флажка в форме шаг появляется, а при выключении — нет и не уходит", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, shopWith({ strategy: "match" })));
+    render(<Harness initial={shopWith({ strategy: "match", seller_bonus: true, default_step: 3 })} />);
+    change(t.ui.defaultStepLabel, "5");
+    fireEvent.click(screen.getByLabelText(t.ui.sellerBonusLabel));
+    expect(screen.queryByLabelText(t.ui.defaultStepLabel)).toBeNull();
+    fireEvent.click(save());
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(sentBody(fetchMock)).toEqual({ seller_bonus: false });
   });
 });
 

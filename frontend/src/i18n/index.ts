@@ -18,7 +18,7 @@ type ErrorCode =
   | "invalid_token" | "unauthenticated" | "invalid_credentials" | "csrf_required"
   | "not_found" |"registration_closed" | "operation_not_allowed" | "login_in_progress"
   | "state_changed" | "restart_required" | "credentials_unreadable" | "price_write_open"
-  | "sync_in_progress" | "catalog_too_large" | "validation_error" | "min_above_max"
+  | "sync_in_progress" | "product_off_sale" | "catalog_too_large" | "validation_error" | "min_above_max"
   | "password_required" | "password_invalid" | "shop_limit_reached"
   | "too_many_attempts" | "resend_too_early" | "internal_error" | "service_unavailable"
   | "server_busy" | "network_error" | "unexpected_error"
@@ -55,7 +55,9 @@ type ReasonCode =
   | "returned_to_max" | "own_offer_missing" | "no_competitors_raise_off" | "already_at_target"
   | "raise_disabled" | "decrease_disabled" | "below_min_do_nothing" | "competitors_unseen"
   | "out_of_bounds" | "at_min_price" | "bounds_missing"
-  | "min_reached_recommended" | "all_below_min_recommended";
+  | "min_reached_recommended" | "all_below_min_recommended"
+  | "bonus_step_down" | "bonus_probe_up" | "bonus_recommended" | "bonus_next_place"
+  | "bonus_card_stale" | "bonus_probe_paused" | "off_sale";
 
 /** Итог записи цены для решения «менять» (`decision_write`). */
 type WriteCode =
@@ -144,6 +146,8 @@ export interface UiMessages {
   placeAfterOne: string;
   placeAfterMany: string;
   defaultStepLabel: string;
+  sellerBonusLabel: string;
+  sellerBonusHint: string;
   botModeLabel: string;
   botModeStatus: string;
   liveConfirm: string;
@@ -197,6 +201,10 @@ export interface UiMessages {
   syncCatalog: string;
   syncing: string;
   syncDone: string;
+  syncHidingSkipped: string;
+  offSaleCount: string;
+  offSaleSummary: string;
+  productOffSale: string;
   syncHint: string;
   syncInterrupted: string;
   productsTitle: string;
@@ -245,6 +253,7 @@ export interface UiMessages {
   bulkStepLabel: string;
   bulkStepApply: string;
   bulkDone: string;
+  bulkSkippedOffSale: string;
   bulkNotFound: string;
   productSettingsTitle: string;
   trackedLabel: string;
@@ -373,8 +382,8 @@ export interface Messages {
   ownerEvent: Record<OwnerEventKind, string>;
   notifyKind: Record<NotificationKind, string>;
   notifyHint: Record<NotificationKind, string>;
-  notifyGroup: Keys<"account" | "service" | "kaspi">;
-  shopField: Keys<"strategy" | "min_reached" | "city_id" | "default_step">;
+  notifyGroup: Keys<"account" | "service" | "kaspi" | "price">;
+  shopField: Keys<"strategy" | "min_reached" | "city_id" | "default_step" | "seller_bonus">;
   onOff: Keys<"on" | "off">;
   reason: Keys<ReasonCode>;
   pendingStatus: Keys<"sending" | "receipt" | "unknown" | "confirmed" | "expired">;

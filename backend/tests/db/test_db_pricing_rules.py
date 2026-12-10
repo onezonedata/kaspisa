@@ -187,8 +187,8 @@ async def test_decision_and_no_change_constraints(connection: AsyncConnection) -
     product = await insert_product(connection, tenant, shop)
     await _expect_violation(
         connection,
-        "UPDATE product SET skip_reason = 'x', skipped_at = now(), decision_reason = 'y' "
-        "WHERE id = :i",
+        "UPDATE product SET skip_reason = 'x', skipped_at = now(), skip_since = now(), "
+        "decision_reason = 'y' WHERE id = :i",
         "skip_or_decision",
         i=product,
     )

@@ -21,6 +21,7 @@ from kaspisa.worker.constants import (
     WRITE_ERROR_LIMIT,
 )
 from kaspisa.worker.context import SliceContext
+from kaspisa.worker.off_sale import read_off_sale, untrack_off_sale
 from kaspisa.worker.snapshot_codec import snapshot_from_json
 
 logger = logging.getLogger(__name__)
@@ -201,13 +202,41 @@ async def _verify_one(ctx: SliceContext, write: PriceWrite) -> None:
         logger.warning(
             "товар %s: проверка записи не удалась (%s)", write.product_id, type(exc).__name__
         )
+    # строки товара нет и запись не применена: возможно, товар снят с продажи (ADR 0050, Н15)
+    gone = verdict is not None and not verdict.applied and verdict.listing is None
+    last = elapsed >= PRICE_WRITE_HOLD_SECONDS  # последняя проверка выполнена
+    off = False
+    if (
+        gone and elapsed >= PRICE_VERIFY_DEADLINE_SECONDS
+    ):  # чтение - только на проверках 300 и 600 с
+        off = await read_off_sale(ctx, snapshot.state.sku) is True
+    defer = (
+        gone and not off and not last
+    )  # пропажа строки: ошибку не учитывать до последней проверки
     # срок отмечается один раз; ошибка, учтённая при отправке (`error_counted`), не удваивается
-    mark_deadline = elapsed >= PRICE_VERIFY_DEADLINE_SECONDS and not write.deadline_reported
+    mark_deadline = (
+        elapsed >= PRICE_VERIFY_DEADLINE_SECONDS and not write.deadline_reported and not defer
+    )
     count_error = mark_deadline and not write.error_counted
     counted = write.error_counted or count_error
     reported = write.deadline_reported or mark_deadline
     async with worker.database.tenant(ctx.tenant_id) as scope:
-        if verdict is not None and verdict.applied:
+        if off:  # товар снят: запись закрыта без ошибки, В3 не приходит (Н6)
+            await untrack_off_sale(scope, write.product_id, worker.clock())
+            await scope.price_writes.set_status(
+                write.product_id,
+                "expired",
+                next_verify_at=None,
+                deadline_reported=True,
+                error_counted=write.error_counted,
+            )
+            await scope.price_changes.set_result(
+                write.price_change_id, PriceChangeResult.UNCONFIRMED, "off_sale"
+            )
+            await scope.price_changes.clear_notice(
+                write.price_change_id, PriceChangeResult.UNCONFIRMED.value
+            )
+        elif verdict is not None and verdict.applied:
             resets, others = _split(snapshot, verdict)
             anomalies = (*resets, *others)
             late = elapsed >= PRICE_VERIFY_DEADLINE_SECONDS
@@ -263,7 +292,6 @@ async def _verify_one(ctx: SliceContext, write: PriceWrite) -> None:
                     )
                 if resets:
                     await untrack_stock_reset(scope, write.product_id, resets, worker.clock())
-            last = elapsed >= PRICE_WRITE_HOLD_SECONDS  # последняя проверка выполнена
             await scope.price_writes.set_status(
                 write.product_id,
                 "expired" if last else write.status,

@@ -68,12 +68,14 @@ async def test_first_sync(deps: ApiDeps, raw_engine: AsyncEngine) -> None:
 
     assert response.status_code == 200, response.text
     body = response.json()
-    assert (body["outcome"], body["added"], body["updated"], body["missing"]) == (
+    assert (body["outcome"], body["added"], body["updated"], body["hidden"]) == (
         "synced",
         3,
         0,
         0,
     )
+    assert body["hiding_skipped"] is False
+    assert "missing" not in body
     assert body["shop"]["id"] == str(shop_id)
     rows = await _products(raw_engine, shop_id)
     assert [(r["sku"], r["title"]) for r in rows] == [
@@ -111,12 +113,13 @@ async def test_repeated_sync(deps: ApiDeps, raw_engine: AsyncEngine) -> None:
     response = await client.post(f"/api/shops/{shop_id}/products/sync")
 
     body = response.json()
-    assert (body["outcome"], body["added"], body["updated"], body["missing"]) == (
+    assert (body["outcome"], body["added"], body["updated"], body["hidden"]) == (
         "synced",
         1,
         1,
-        1,
+        1,  # B неотслеживаемый и не в выдаче: скрыт сразу (ADR 0051)
     )
+    assert body["hiding_skipped"] is False
     by_sku = {r["sku"]: r for r in await _products(raw_engine, shop_id)}
     assert by_sku["A"]["id"] == first
     assert (by_sku["A"]["title"], by_sku["A"]["tracked"]) == ("new", True)

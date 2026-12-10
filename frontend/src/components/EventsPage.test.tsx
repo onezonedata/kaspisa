@@ -93,6 +93,22 @@ describe("EventsPage: настройки магазина (Т48)", () => {
     expect(screen.getAllByText(t.ownerEvent.shop_settings_changed, TD)).toHaveLength(3);
   });
 
+  it("seller_bonus: «выключено → включено» (Т39)", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(200, [
+        event({
+          kind: "shop_settings_changed",
+          shop_id: SHOP,
+          changes: [{ field: "seller_bonus", old: "off", new: "on" }],
+        }),
+      ]),
+    );
+    render(<EventsPage />);
+    expect(
+      await screen.findByText("Учитывать цену с бонусами продавца: выключено → включено"),
+    ).toBeInTheDocument();
+  });
+
   it("неизвестное значение известного поля показано кодом, страница не падает", async () => {
     fetchMock.mockResolvedValue(
       jsonResponse(200, [

@@ -157,6 +157,10 @@ def _archived(row: dict[str, Any], state: dict[str, Any]) -> None:
     row["archivedAt"] = "2026-01-01T00:00:00Z"
 
 
+def _unavailable(row: dict[str, Any], state: dict[str, Any]) -> None:
+    state["available"] = False
+
+
 def _extra_read_point(row: dict[str, Any], state: dict[str, Any]) -> None:
     state["cities"][0]["points"].append(
         {"id": "90100003_PP9", "address": None, "displayName": "PP9", "stock": 1}
@@ -182,6 +186,7 @@ _NO_EDIT: Callable[[dict[str, Any], dict[str, Any]], None] = lambda row, state: 
         (WriteRefusal.STALE_LISTING, _read_pp1_stock(7), _GOOD),
         (WriteRefusal.UNVERIFIED_STORE_STATE, _pp1_specified_with_null, _GOOD),
         (WriteRefusal.ARCHIVED, _archived, _GOOD),
+        (WriteRefusal.ARCHIVED, _unavailable, _GOOD),
         (WriteRefusal.STALE_LISTING, _extra_read_point, _GOOD),
         (WriteRefusal.INVALID_PRICES, _NO_EDIT, {CITY: 0}),
         (WriteRefusal.INVALID_PRICES, _NO_EDIT, {CITY: -5}),
@@ -1101,6 +1106,20 @@ async def test_archived_goes_before_no_stores(
         await client.set_price(
             authenticated_session(), snapshot_from(_no_points_state(), row), _GOOD
         )
+    assert info.value.reason is WriteRefusal.ARCHIVED
+    assert route.call_count == 0
+
+
+async def test_unavailable_goes_before_no_stores(
+    client: KaspiClient, mock_kaspi: respx.MockRouter
+) -> None:
+    """Т5: снятый товар без точек отказывает как `ARCHIVED`, не `NO_STORES`."""
+    route = _write_route(mock_kaspi)
+    row = captured_null_stock()["listRow"]
+    state = _no_points_state()
+    state["available"] = False
+    with pytest.raises(WriteRefusedError) as info:
+        await client.set_price(authenticated_session(), snapshot_from(state, row), _GOOD)
     assert info.value.reason is WriteRefusal.ARCHIVED
     assert route.call_count == 0
 

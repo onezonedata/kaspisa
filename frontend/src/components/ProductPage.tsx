@@ -5,7 +5,8 @@ import { useParams } from "next/navigation";
 import { useCallback } from "react";
 
 import { getProduct } from "@/api/client";
-import { refusalText, t } from "@/i18n";
+import { fill, refusalText, t } from "@/i18n";
+import { formatDateTime } from "@/lib/format";
 import { checkNotice, checkTone, countText, lastCheckText, priceText, trackedPosition } from "@/lib/product-view";
 import { useLoad } from "@/lib/use-load";
 import { ErrorMessage } from "./ErrorMessage";
@@ -34,6 +35,11 @@ export function ProductPage() {
       {product !== null ? (
         <>
           <p className="sku">{product.sku}</p>
+          {product.off_sale_at !== null ? (
+            <p role="status">
+              {fill(t.ui.productOffSale, { time: formatDateTime(product.off_sale_at) })}
+            </p>
+          ) : null}
           <section className="card">
             <h2>{t.ui.productState}</h2>
             <dl className="product-fields">

@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import (
     DateTime,
+    Select,
+    Text,
     and_,
+    bindparam,
     case,
     delete,
     func,
@@ -20,6 +23,8 @@ from sqlalchemy import (
     select,
     update,
 )
+from sqlalchemy import all_ as sql_all
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.base import instance_state
@@ -28,8 +33,10 @@ from kaspisa.db.base import TenantId
 from kaspisa.db.errors import NotFoundError, StaleStateError, run_guarded
 from kaspisa.db.models import (
     DEFAULT_CITY_ID,
+    NoticeKind,
     NotificationKind,
     NotificationSetting,
+    NotificationState,
     OwnerEvent,
     OwnerEventKind,
     PriceChange,
@@ -37,6 +44,7 @@ from kaspisa.db.models import (
     PriceWrite,
     PriceWriteStatus,
     Product,
+    ProductNotice,
     Shop,
     ShopConnectionState,
     SkipReason,
@@ -44,7 +52,7 @@ from kaspisa.db.models import (
     Tenant,
     User,
 )
-from kaspisa.pricing.types import MinReached, PricingSettings, Strategy
+from kaspisa.pricing.types import MinReached, PricingSettings, Strategy, Unreachable
 from kaspisa.security import Secret, SecretCipher, SecretContext, SecretField
 
 
@@ -544,6 +552,83 @@ class ShopRepository:
         result = await run_guarded(self._session, lambda: self._session.execute(stmt))
         return result.first() is not None
 
+    # --- уведомления (ADR 0049): отметка «жив» и ключи эпизодов ---
+
+    async def touch_worker(self, now: datetime) -> None:
+        """Отметка «обработчик жив» у всех магазинов арендатора (`updated_at` не трогает)."""
+        stmt = (
+            update(Shop)
+            .where(Shop.tenant_id == self._tenant_id)
+            .values(worker_seen_at=now, updated_at=Shop.updated_at)
+        )
+        await run_guarded(self._session, lambda: self._session.execute(stmt))
+
+    async def _mark_episode(self, shop_id: uuid.UUID, values: dict[str, Any], *where: Any) -> bool:
+        stmt = (
+            update(Shop)
+            .where(Shop.tenant_id == self._tenant_id, Shop.id == shop_id, *where)
+            .values(**values, updated_at=Shop.updated_at)
+            .returning(Shop.id)
+        )
+        result = await run_guarded(self._session, lambda: self._session.execute(stmt))
+        return result.first() is not None
+
+    async def mark_reauth_notified(
+        self, shop_id: uuid.UUID, connection_changed_at: datetime
+    ) -> bool:
+        """Б2: ключ эпизода, только если эпизод (`connection_changed_at`) тот же."""
+        return await self._mark_episode(
+            shop_id,
+            {"reauth_notified_at": connection_changed_at},
+            Shop.connection_changed_at == connection_changed_at,
+        )
+
+    async def mark_idle_notified(self, shop_id: uuid.UUID, worker_seen_at: datetime) -> bool:
+        """Б3: ключ эпизода, только если отметка «жив» та же."""
+        return await self._mark_episode(
+            shop_id, {"idle_notified_at": worker_seen_at}, Shop.worker_seen_at == worker_seen_at
+        )
+
+    async def mark_catalog_notified(
+        self, shop_id: uuid.UUID, now: datetime, catalog_synced_at: datetime | None
+    ) -> bool:
+        """Б4: ключ эпизода `now`, только если сбой каталога длится и загрузка та же."""
+        return await self._mark_episode(
+            shop_id,
+            {"catalog_notified_at": now},
+            Shop.catalog_retry_at.is_not(None),
+            Shop.catalog_synced_at.is_not_distinct_from(catalog_synced_at),
+        )
+
+
+@dataclass(frozen=True)
+class NoticeProduct:
+    """Отслеживаемый товар: только столбцы, нужные состояниям уведомлений (ADR 0049)."""
+
+    id: int
+    shop_id: uuid.UUID
+    sku: str
+    title: str
+    tracked: bool
+    min_price: int | None
+    max_price: int | None
+    current_price: int | None
+    decision_reason: str | None
+    decision_place: int | None
+    skip_reason: str | None
+    skip_since: datetime | None
+    refusal_reason: str | None
+
+
+# Классы причин пропуска: серия (`skip_since`) идёт, пока причина остаётся в одном классе.
+_LISTING_CLASS = (SkipReason.LISTING_MISSING.value,)
+_CHECK_CLASS = (
+    SkipReason.OWN_PRICE_UNKNOWN.value,
+    SkipReason.ENGINE_REJECTED.value,
+    SkipReason.RESPONSE_FORMAT.value,
+    SkipReason.KASPI_ERROR.value,
+)
+
 
 class ProductRepository:
     def __init__(self, session: AsyncSession, tenant_id: TenantId) -> None:
@@ -570,13 +655,82 @@ class ProductRepository:
         return product
 
     async def count_for_shop(self, shop_id: uuid.UUID) -> tuple[int, int]:
-        """Число товаров магазина и из них отслеживаемых: один запрос."""
+        """Число товаров в продаже (скрытые не в счёт) и из них отслеживаемых: один запрос."""
         stmt = select(
             func.count(),
             func.count().filter(Product.tracked.is_(True)),
-        ).where(Product.tenant_id == self._tenant_id, Product.shop_id == shop_id)
+        ).where(
+            Product.tenant_id == self._tenant_id,
+            Product.shop_id == shop_id,
+            Product.off_sale_at.is_(None),
+        )
         total, tracked = (await self._session.execute(stmt)).one()
         return int(total), int(tracked)
+
+    async def count_off_sale(self, shop_id: uuid.UUID) -> int:
+        """Число скрытых снятых с продажи товаров магазина."""
+        stmt = select(func.count()).where(
+            Product.tenant_id == self._tenant_id,
+            Product.shop_id == shop_id,
+            Product.off_sale_at.is_not(None),
+        )
+        return int((await self._session.execute(stmt)).scalar_one())
+
+    async def mark_availability_checked(self, product_id: int, now: datetime) -> None:
+        """Время последнего подтверждающего чтения `edit-price` (ADR 0050)."""
+        await self._update_values(product_id, {"availability_checked_at": now})
+
+    async def hide_absent(
+        self, shop_id: uuid.UUID, present_skus: Collection[str], now: datetime
+    ) -> list[int]:
+        """Скрывает неотслеживаемые видимые товары, которых нет в выдаче (ADR 0050, 0051).
+
+        Первая же загрузка без товара ставит `off_sale_at`. Заблокированные чужой транзакцией
+        строки пропускаются (`SKIP LOCKED`): их правит пользователь, они дойдут до следующей
+        загрузки. Возвращает id скрытых.
+        """
+        # autoflush выключен: правки объектов сессии (возвраты) уходят до запроса
+        await run_guarded(self._session, self._session.flush)
+        present = bindparam("present", list(present_skus), type_=ARRAY(Text))
+        candidates = (
+            select(Product.id)
+            .where(
+                Product.tenant_id == self._tenant_id,
+                Product.shop_id == shop_id,
+                Product.tracked.is_(False),
+                Product.off_sale_at.is_(None),
+                Product.sku != sql_all(present),
+            )
+            .order_by(Product.id)
+            .with_for_update(skip_locked=True)
+        )
+        stamp = literal(now, DateTime(timezone=True))
+        stmt = (
+            update(Product)
+            .where(Product.tenant_id == self._tenant_id, Product.id.in_(candidates))
+            .values(off_sale_at=stamp)
+            .returning(Product.id)
+            .execution_options(synchronize_session=False)
+        )
+        rows = (await run_guarded(self._session, lambda: self._session.execute(stmt))).all()
+        touched = {row.id for row in rows}
+        for obj in list(self._session.identity_map.values()):  # объекты сессии устарели
+            if isinstance(obj, Product) and obj.id in touched:
+                self._session.expire(obj)
+        return [row.id for row in rows]
+
+    async def clear_bonus_marks(self, shop_id: uuid.UUID) -> None:
+        """Сбрасывает метки недостижимых продавцов у всех товаров магазина (ADR 0048)."""
+        stmt = (
+            update(Product)
+            .where(
+                Product.tenant_id == self._tenant_id,
+                Product.shop_id == shop_id,
+                Product.bonus_unreachable != [],
+            )
+            .values(bonus_unreachable=[])
+        )
+        await run_guarded(self._session, lambda: self._session.execute(stmt))
 
     async def get(self, product_id: int) -> Product | None:
         stmt = select(Product).where(Product.tenant_id == self._tenant_id, Product.id == product_id)
@@ -672,28 +826,34 @@ class ProductRepository:
         decision_target_price: int | None,
         decision_place: int | None = None,
         checked_at: datetime,
+        bonus_unreachable: Sequence[Unreachable] | None = None,
     ) -> None:
         """Наблюдение и решение «не менять»; для решения «менять» передают `None, None`.
 
         Итог записи (`decision_write`) обнуляется: его пишет `record_write` после записи цены.
+        `bonus_unreachable` - метки недостижимых продавцов (ADR 0048); `None` - столбец не трогать.
         """
-        await self._update_values(
-            product_id,
-            {
-                "current_price": current_price,
-                "position": position,
-                "position_over": position_over,
-                "competitors_count": competitors_count,
-                "first_place_price": first_place_price,
-                "last_checked_at": checked_at,
-                "skip_reason": None,  # успешная проверка снимает причину пропуска
-                "skipped_at": None,
-                "decision_reason": decision_reason,
-                "decision_target_price": decision_target_price,
-                "decision_place": decision_place,
-                "decision_write": None,
-            },
-        )
+        values: dict[str, Any] = {
+            "current_price": current_price,
+            "position": position,
+            "position_over": position_over,
+            "competitors_count": competitors_count,
+            "first_place_price": first_place_price,
+            "last_checked_at": checked_at,
+            "skip_reason": None,  # успешная проверка снимает причину пропуска
+            "skipped_at": None,
+            "skip_since": None,
+            "decision_reason": decision_reason,
+            "decision_target_price": decision_target_price,
+            "decision_place": decision_place,
+            "decision_write": None,
+        }
+        if bonus_unreachable is not None:
+            values["bonus_unreachable"] = [
+                {"merchant_id": m.merchant_id, "price": m.price, "min_price": m.min_price}
+                for m in bonus_unreachable
+            ]
+        await self._update_values(product_id, values)
 
     async def record_write(
         self,
@@ -718,19 +878,85 @@ class ProductRepository:
         )
 
     async def record_skip(self, product_id: int, reason: SkipReason, checked_at: datetime) -> None:
-        """Проверка пропущена: отметка времени и код причины (ADR 0017); решение обнуляется."""
+        """Проверка пропущена: отметка времени и код причины (ADR 0017); решение обнуляется.
+
+        Начало серии (`skip_since`) сохраняется, пока и прежняя, и новая причина одного класса
+        (`listing_missing` или четвёрка проверки); иначе серия начинается с `checked_at`.
+        В SET столбцы читаются по значениям до этого UPDATE.
+        """
+        group = _LISTING_CLASS if reason is SkipReason.LISTING_MISSING else _CHECK_CLASS
+        same_class = Product.skip_reason.in_(group)
+        started = literal(checked_at, DateTime(timezone=True))
         await self._update_values(
             product_id,
             {
                 "last_checked_at": checked_at,
                 "skip_reason": reason.value,
                 "skipped_at": checked_at,
+                "skip_since": case(
+                    (same_class, func.coalesce(Product.skip_since, started)), else_=started
+                ),
                 "decision_reason": None,
                 "decision_target_price": None,
                 "decision_write": None,
                 "decision_place": None,
             },
         )
+
+    @staticmethod
+    def _notice_select() -> Select[Any]:
+        columns: tuple[Any, ...] = (
+            Product.id,
+            Product.shop_id,
+            Product.sku,
+            Product.title,
+            Product.tracked,
+            Product.min_price,
+            Product.max_price,
+            Product.current_price,
+            Product.decision_reason,
+            Product.decision_place,
+            Product.skip_reason,
+            Product.skip_since,
+            Product.refusal_reason,
+        )
+        return select(*columns)
+
+    @staticmethod
+    def _notice_product(row: Any) -> NoticeProduct:
+        return NoticeProduct(
+            id=row.id,
+            shop_id=row.shop_id,
+            sku=row.sku,
+            title=row.title,
+            tracked=row.tracked,
+            min_price=row.min_price,
+            max_price=row.max_price,
+            current_price=row.current_price,
+            decision_reason=row.decision_reason,
+            decision_place=row.decision_place,
+            skip_reason=row.skip_reason,
+            skip_since=row.skip_since,
+            refusal_reason=row.refusal_reason,
+        )
+
+    async def notice_rows(self) -> Sequence[NoticeProduct]:
+        """Отслеживаемые товары арендатора одним запросом: столбцы для состояний уведомлений."""
+        stmt = (
+            self._notice_select()
+            .where(Product.tenant_id == self._tenant_id, Product.tracked.is_(True))
+            .order_by(Product.id)
+        )
+        rows = (await self._session.execute(stmt)).all()
+        return [self._notice_product(row) for row in rows]
+
+    async def notice_row(self, product_id: int) -> NoticeProduct | None:
+        """Один товар (отслеживаемый или нет) в том же виде: свежее чтение перед отправкой Г9."""
+        stmt = self._notice_select().where(
+            Product.tenant_id == self._tenant_id, Product.id == product_id
+        )
+        row = (await self._session.execute(stmt)).first()
+        return None if row is None else self._notice_product(row)
 
     async def touch_checked(self, product_id: int, checked_at: datetime) -> None:
         """Только отметка проверки; причину пропуска не трогает."""
@@ -767,6 +993,14 @@ class ProductRepository:
         )
 
 
+@dataclass(frozen=True)
+class PendingNotice:
+    """Ждущая строка журнала и признак «у неё открыт запрет повторной записи»."""
+
+    change: PriceChange
+    hold_open: bool
+
+
 class PriceChangeRepository:
     def __init__(self, session: AsyncSession, tenant_id: TenantId) -> None:
         self._session = session
@@ -789,13 +1023,20 @@ class PriceChangeRepository:
         cities_aligned: bool = False,
         error: str | None = None,
         created_at: datetime | None = None,
+        place: int | None = None,
     ) -> PriceChange:
-        shop_stmt = select(Product.shop_id).where(
+        """Строка журнала. Минимальную цену берёт у товара из той же выборки, что и магазин.
+
+        Признак «ждёт уведомления» ставится у `unconfirmed`: такую строку создаёт только
+        настоящая отправка (ADR 0049, П7).
+        """
+        shop_stmt = select(Product.shop_id, Product.min_price).where(
             Product.tenant_id == self._tenant_id, Product.id == product_id
         )
-        shop_id = (await self._session.execute(shop_stmt)).scalar_one_or_none()
-        if shop_id is None:
+        found = (await self._session.execute(shop_stmt)).first()
+        if found is None:
             raise NotFoundError
+        shop_id, min_price = found
         change = PriceChange(
             tenant_id=self._tenant_id,
             shop_id=shop_id,
@@ -812,6 +1053,9 @@ class PriceChangeRepository:
             skipped_competitors=skipped_competitors,
             cities_aligned=cities_aligned,
             error=error,
+            place=place,
+            min_price=min_price,
+            notify_pending=result is PriceChangeResult.UNCONFIRMED,
         )
         if created_at is not None:  # иначе время ставит база
             change.created_at = created_at
@@ -840,6 +1084,81 @@ class PriceChangeRepository:
             .order_by(PriceChange.id.desc())
             .limit(limit)
             .offset(offset)
+        )
+        return (await self._session.execute(stmt)).scalars().all()
+
+    # --- уведомления (ADR 0049): ждущие строки, снятие признака ---
+
+    async def pending_notices(self, limit: int) -> list[PendingNotice]:
+        """Строки с признаком «ждёт уведомления» по возрастанию `id`, не больше `limit`.
+
+        Строка и её открытый запрет читаются одним оператором: `confirm.py` меняет обе одной
+        транзакцией, и два запроса подряд дали бы ложное «итог неизвестен» (П27).
+        """
+        stmt = (
+            select(PriceChange, PriceWrite.product_id.is_not(None))
+            .outerjoin(
+                PriceWrite,
+                and_(
+                    PriceWrite.tenant_id == self._tenant_id,
+                    PriceWrite.price_change_id == PriceChange.id,
+                    PriceWrite.status.in_(_HOLDING),
+                ),
+            )
+            .where(PriceChange.tenant_id == self._tenant_id, PriceChange.notify_pending.is_(True))
+            .order_by(PriceChange.id)
+            .limit(limit)
+            .execution_options(populate_existing=True)
+        )
+        rows = (await self._session.execute(stmt)).all()
+        return [PendingNotice(change, bool(hold)) for change, hold in rows]
+
+    async def clear_notice(self, change_id: int, result: str) -> bool:
+        """Снимает признак, только если итог строки всё ещё `result`; иначе строка ждёт дальше."""
+        stmt = (
+            update(PriceChange)
+            .where(
+                PriceChange.tenant_id == self._tenant_id,
+                PriceChange.id == change_id,
+                PriceChange.result == result,
+                PriceChange.notify_pending.is_(True),
+            )
+            .values(notify_pending=False)
+            .returning(PriceChange.id)
+        )
+        found = await run_guarded(self._session, lambda: self._session.execute(stmt))
+        return found.first() is not None
+
+    async def restore_notice(self, change_id: int, result: str) -> bool:
+        """Возвращает признак «ждёт уведомления», если итог строки всё ещё `result`.
+
+        Нужен, когда признак снят до отправки (итог «неизвестен»), а отправка не удалась.
+        """
+        stmt = (
+            update(PriceChange)
+            .where(
+                PriceChange.tenant_id == self._tenant_id,
+                PriceChange.id == change_id,
+                PriceChange.result == result,
+                PriceChange.notify_pending.is_(False),
+            )
+            .values(notify_pending=True)
+            .returning(PriceChange.id)
+        )
+        found = await run_guarded(self._session, lambda: self._session.execute(stmt))
+        return found.first() is not None
+
+    async def applied_since(self, shop_id: uuid.UUID, since: datetime) -> Sequence[PriceChange]:
+        """Применённые записи магазина строго после `since`, по возрастанию `id`."""
+        stmt = (
+            select(PriceChange)
+            .where(
+                PriceChange.tenant_id == self._tenant_id,
+                PriceChange.shop_id == shop_id,
+                PriceChange.result == PriceChangeResult.APPLIED.value,
+                PriceChange.created_at > since,
+            )
+            .order_by(PriceChange.id)
         )
         return (await self._session.execute(stmt)).scalars().all()
 
@@ -889,6 +1208,22 @@ class PriceChangeRepository:
             .limit(1)
         )
         return (await self._session.execute(stmt)).first() is not None
+
+    async def last_sent(self, product_id: int) -> PriceChange | None:
+        """Последнее отправленное изменение цены товара (applied или unconfirmed) или `None`."""
+        stmt = (
+            select(PriceChange)
+            .where(
+                PriceChange.tenant_id == self._tenant_id,
+                PriceChange.product_id == product_id,
+                PriceChange.result.in_(
+                    (PriceChangeResult.APPLIED.value, PriceChangeResult.UNCONFIRMED.value)
+                ),
+            )
+            .order_by(PriceChange.id.desc())
+            .limit(1)
+        )
+        return (await self._session.execute(stmt)).scalars().first()
 
     async def quota_free_at(
         self, shop_id: uuid.UUID, *, now: datetime, limit: int, window_seconds: int
@@ -1115,6 +1450,189 @@ class NotificationSettingRepository:
         await run_guarded(self._session, lambda: self._session.execute(stmt))
 
 
+class ProductNoticeRepository:
+    """Состояния товара для уведомлений (ADR 0049): одна строка на товар и вид."""
+
+    def __init__(self, session: AsyncSession, tenant_id: TenantId) -> None:
+        self._session = session
+        self._tenant_id = tenant_id
+
+    def _row(self, product_id: int, kind: NoticeKind) -> tuple[Any, ...]:
+        return (
+            ProductNotice.tenant_id == self._tenant_id,
+            ProductNotice.product_id == product_id,
+            ProductNotice.kind == kind.value,
+        )
+
+    async def get(self, product_id: int, kind: NoticeKind) -> ProductNotice | None:
+        stmt = (
+            select(ProductNotice)
+            .where(*self._row(product_id, kind))
+            .execution_options(populate_existing=True)
+        )
+        return (await self._session.execute(stmt)).scalar_one_or_none()
+
+    async def list_active(
+        self, kinds: Collection[NoticeKind] | None = None
+    ) -> Sequence[ProductNotice]:
+        """Активные строки арендатора; `kinds` ограничивает виды (None - все)."""
+        stmt = (
+            select(ProductNotice)
+            .where(ProductNotice.tenant_id == self._tenant_id, ProductNotice.active.is_(True))
+            .order_by(ProductNotice.product_id, ProductNotice.kind)
+            .execution_options(populate_existing=True)
+        )
+        if kinds is not None:
+            stmt = stmt.where(ProductNotice.kind.in_([kind.value for kind in kinds]))
+        return (await self._session.execute(stmt)).scalars().all()
+
+    async def list_unhandled(self, kind: NoticeKind) -> Sequence[ProductNotice]:
+        """Активные строки вида, о которых ещё не сообщено: самые ранние по `seen_at` первыми."""
+        stmt = (
+            select(ProductNotice)
+            .where(
+                ProductNotice.tenant_id == self._tenant_id,
+                ProductNotice.kind == kind.value,
+                ProductNotice.active.is_(True),
+                ProductNotice.handled.is_(False),
+            )
+            .order_by(ProductNotice.seen_at, ProductNotice.product_id)
+            .execution_options(populate_existing=True)
+        )
+        return (await self._session.execute(stmt)).scalars().all()
+
+    async def upsert(
+        self,
+        product_id: int,
+        kind: NoticeKind,
+        *,
+        active: bool,
+        seen_at: datetime | None,
+        handled: bool,
+    ) -> None:
+        """Создаёт строку или заменяет `active`, `seen_at`, `handled`; `sent_at` не трогает."""
+        values = {"active": active, "seen_at": seen_at, "handled": handled}
+        stmt = pg_insert(ProductNotice).values(
+            tenant_id=self._tenant_id, product_id=product_id, kind=kind.value, **values
+        )
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[ProductNotice.tenant_id, ProductNotice.product_id, ProductNotice.kind],
+            set_=values,
+        )
+        await run_guarded(self._session, lambda: self._session.execute(stmt))
+
+    async def deactivate(self, product_id: int, kind: NoticeKind) -> None:
+        """Выход из состояния: `active = false`."""
+        stmt = update(ProductNotice).where(*self._row(product_id, kind)).values(active=False)
+        await run_guarded(self._session, lambda: self._session.execute(stmt))
+
+    async def mark_handled(
+        self, product_id: int, kind: NoticeKind, *, sent_at: datetime | None = None
+    ) -> None:
+        """О пребывании сообщено или оно погашено; `sent_at` ставится, если задан."""
+        values: dict[str, Any] = {"handled": True}
+        if sent_at is not None:
+            values["sent_at"] = sent_at
+        stmt = update(ProductNotice).where(*self._row(product_id, kind)).values(**values)
+        await run_guarded(self._session, lambda: self._session.execute(stmt))
+
+    async def record_sent(self, product_id: int, kind: NoticeKind, sent_at: datetime) -> None:
+        """Отметка отправки вида: создаёт неактивную строку или меняет только `sent_at`.
+
+        Строка события (Г1-Г6, В3) держит дрожание: вид о том же товаре не чаще раза в час.
+        У строки с состоянием (Г7, В2 и др.) `active`, `seen_at`, `handled` не меняются.
+        """
+        stmt = pg_insert(ProductNotice).values(
+            tenant_id=self._tenant_id,
+            product_id=product_id,
+            kind=kind.value,
+            active=False,
+            seen_at=None,
+            handled=True,
+            sent_at=sent_at,
+        )
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[ProductNotice.tenant_id, ProductNotice.product_id, ProductNotice.kind],
+            set_={"sent_at": sent_at},
+        )
+        await run_guarded(self._session, lambda: self._session.execute(stmt))
+
+    async def recent_sent(self, since: datetime) -> dict[tuple[int, str], datetime]:
+        """Отправки арендатора позже `since`: (товар, код вида) -> время. Для дрожания."""
+        stmt = select(ProductNotice.product_id, ProductNotice.kind, ProductNotice.sent_at).where(
+            ProductNotice.tenant_id == self._tenant_id, ProductNotice.sent_at > since
+        )
+        rows = (await self._session.execute(stmt)).all()
+        return {(row.product_id, row.kind): row.sent_at for row in rows}
+
+    async def delete_stale(self, sent_before: datetime) -> int:
+        """Удаляет неактивные строки без `sent_at` или с `sent_at` раньше `sent_before`."""
+        stmt = (
+            delete(ProductNotice)
+            .where(
+                ProductNotice.tenant_id == self._tenant_id,
+                ProductNotice.active.is_(False),
+                or_(ProductNotice.sent_at.is_(None), ProductNotice.sent_at < sent_before),
+            )
+            .returning(ProductNotice.product_id)
+        )
+        found = await run_guarded(self._session, lambda: self._session.execute(stmt))
+        return len(found.all())
+
+
+class NotificationStateRepository:
+    """Время проходов цикла уведомлений арендатора (ADR 0049); одна строка на арендатора."""
+
+    def __init__(self, session: AsyncSession, tenant_id: TenantId) -> None:
+        self._session = session
+        self._tenant_id = tenant_id
+
+    async def get(self) -> NotificationState | None:
+        stmt = (
+            select(NotificationState)
+            .where(NotificationState.tenant_id == self._tenant_id)
+            .execution_options(populate_existing=True)
+        )
+        return (await self._session.execute(stmt)).scalar_one_or_none()
+
+    async def create(self, observed_at: datetime) -> bool:
+        """Создаёт строку («посев»); False, если она уже есть."""
+        stmt = (
+            pg_insert(NotificationState)
+            .values(tenant_id=self._tenant_id, observed_at=observed_at)
+            .on_conflict_do_nothing(index_elements=[NotificationState.tenant_id])
+            .returning(NotificationState.tenant_id)
+        )
+        found = await run_guarded(self._session, lambda: self._session.execute(stmt))
+        return found.first() is not None
+
+    async def _set(self, **values: Any) -> None:
+        stmt = (
+            update(NotificationState)
+            .where(NotificationState.tenant_id == self._tenant_id)
+            .values(**values)
+        )
+        await run_guarded(self._session, lambda: self._session.execute(stmt))
+
+    async def set_observed_at(self, at: datetime) -> None:
+        await self._set(observed_at=at)
+
+    async def set_digest_at(self, at: datetime) -> None:
+        await self._set(digest_at=at)
+
+    async def set_daily_on(self, day: date) -> None:
+        await self._set(daily_on=day)
+
+    async def delete(self) -> bool:
+        stmt = (
+            delete(NotificationState)
+            .where(NotificationState.tenant_id == self._tenant_id)
+            .returning(NotificationState.tenant_id)
+        )
+        found = await run_guarded(self._session, lambda: self._session.execute(stmt))
+        return found.first() is not None
+
+
 class OwnerEventRepository:
     """Журнал действий владельца (ADR 0024): запись и чтение последних событий арендатора."""
 
@@ -1216,4 +1734,5 @@ def pricing_settings_for(shop: Shop, product: Product) -> PricingSettings | None
         max_price=product.max_price,
         step=product.step,
         own_merchant_id=shop.merchant_uid,
+        seller_bonus=shop.seller_bonus,
     )

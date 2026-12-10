@@ -13,11 +13,12 @@ const INTERRUPTED = new Set(["network_error", "unexpected_error"]);
 
 function resultText(result: SyncResult): string {
   if (result.outcome === "synced") {
-    return fill(t.ui.syncDone, {
+    const done = fill(t.ui.syncDone, {
       added: result.added,
       updated: result.updated,
-      missing: result.missing,
+      hidden: result.hidden,
     });
+    return result.hiding_skipped ? `${done}. ${t.ui.syncHidingSkipped}` : done;
   }
   if (result.outcome === "rejected") {
     const code = result.shop.connection_error;

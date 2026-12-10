@@ -10,7 +10,7 @@ from kaspisa.api.schemas import PendingWrite, PriceChangeOut, ProductOut, ShopOu
 from kaspisa.db import BotMode, PriceChange, PriceWrite, PriceWriteStatus, Product, Shop
 from kaspisa.kaspi import PRICE_WRITE_HOLD_SECONDS
 from kaspisa.kaspi.models import OffersPage
-from kaspisa.worker.observation import more_offers_unseen, position_of
+from kaspisa.worker.observation import OFFERS_PAGE_SIZE, card_longer, position_of
 
 logger = logging.getLogger("kaspisa.api")
 
@@ -45,6 +45,7 @@ def shop_out(
         min_reached=shop.min_reached,
         city_id=shop.city_id,
         default_step=shop.default_step,
+        seller_bonus=shop.seller_bonus,
         bot_mode=BotMode(shop.bot_mode),
         server_dry_run=server_dry_run,
         created_at=shop.created_at,
@@ -92,12 +93,11 @@ def observation_from_page(page: OffersPage, merchant_uid: str) -> PageObservatio
     """
     own = next((o for o in page.offers if o.merchant_id == merchant_uid), None)
     own_price = own.price if own is not None else None
-    position = None
-    if own_price is not None:
-        position = position_of(page.offers, merchant_uid, own_price)
+    # место - номер строки в ответе Kaspi, «20+» - своего нет, а карточка длиннее страницы
+    position = position_of(page.offers, merchant_uid)
     position_over = None
-    if own is None and page.offers and more_offers_unseen(page):
-        position_over = len(page.offers)
+    if own is None and page.offers and card_longer(page):
+        position_over = OFFERS_PAGE_SIZE
     return PageObservation(
         current_price=own_price,
         position=position,
@@ -133,6 +133,7 @@ def product_out(product: Product, pending: PendingWrite | None = None) -> Produc
         decision_target_price=product.decision_target_price,
         decision_write=product.decision_write,
         decision_place=product.decision_place,
+        off_sale_at=product.off_sale_at,
         pending_write=pending,
     )
 

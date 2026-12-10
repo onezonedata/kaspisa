@@ -564,7 +564,7 @@ async def seed_product(
     if "skip_reason" in extra or "skipped_at" in extra:  # CHECK требует обе колонки вместе
         await sql_exec(
             engine,
-            "UPDATE product SET skip_reason = :r, skipped_at = :t WHERE id = :id",
+            "UPDATE product SET skip_reason = :r, skipped_at = :t, skip_since = :t WHERE id = :id",
             r=extra.pop("skip_reason", None),
             t=extra.pop("skipped_at", None),
             id=int(found),

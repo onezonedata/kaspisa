@@ -13,6 +13,7 @@ export type SyncResult = S["SyncResult"];
 export type ShopSettingsIn = S["ShopSettingsIn"];
 export type ProductSettingsIn = S["ProductSettingsIn"];
 export type BulkChanges = S["BulkChanges"];
+export type BulkResult = S["BulkResult"];
 export type Strategy = S["Strategy"];
 export type MinReached = S["MinReached"];
 export type BotMode = S["BotMode"];

@@ -15,7 +15,7 @@ export function countText(value: number | null): string {
   return value !== null ? String(value) : DASH;
 }
 
-/** Позиция: точное место или «N+», если своего магазина нет среди N прочитанных (ADR 0016). */
+/** Позиция: номер строки своего магазина в ответе Kaspi или «20+», если его нет среди прочитанных (ADR 0048). */
 export function trackedPosition(product: Product): string {
   if (product.position !== null) return String(product.position);
   if (product.position_over !== null) return `${product.position_over}+`;

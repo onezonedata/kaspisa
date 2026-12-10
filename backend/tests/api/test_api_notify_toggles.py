@@ -36,7 +36,6 @@ from api_testing import (
     redis_client,
     redis_prefix,
     seed_product,
-    seed_shop,
     signed_in,
     signed_in_member,
     sql_exec,
@@ -63,7 +62,12 @@ from kaspisa.api.telegram import (
     text_test,
 )
 from kaspisa.api.version import ReleaseCheck
-from kaspisa.db import NotificationKind, TenantId, create_database
+from kaspisa.db import (
+    NOTIFICATIONS_OFF_BY_DEFAULT,
+    NotificationKind,
+    TenantId,
+    create_database,
+)
 from kaspisa.security import Secret
 
 __all__ = [
@@ -239,7 +243,7 @@ async def test_shop_added_is_on_for_existing_installation_without_secrets(
     got = (await client.get("/api/notifications/settings")).json()["settings"]
     assert got.pop("shop_added_removed") is True
     assert set(got.values()) == {False}
-    assert len(got) == 8
+    assert len(got) == len(K) - 1
     body = {"login": "secret-login-77@shop.kz", "password": "SECRET-PASS-77"}
     with respx.mock(assert_all_called=False) as mock:
         mock.post(url_of(T)).respond(200)
@@ -259,9 +263,9 @@ def test_disabled_list_texts() -> None:
         "«Вход с нового устройства», «Бот остановлен». "
         f"Включить их можно на странице «Уведомления». {NOT_YOU}"
     )
-    full = tg.text_disabled_list(list(K))
-    assert len(list(K)) == 9
-    names = ", ".join(f"«{tg._KIND_TITLES[kind]}»" for kind in K)
+    nine = list(K)[:9]  # виды этапа 28
+    full = tg.text_disabled_list(nine)
+    names = ", ".join(f"«{tg._KIND_TITLES[kind]}»" for kind in nine)
     assert names in full
     assert "«Добавлен или удалён магазин»" in full
     assert len(full) < 4096
@@ -564,7 +568,7 @@ async def test_telegram_settings_notices_ignore_choice(
             return [tuple(row) for row in result]
 
     before = await rows()
-    assert len(before) == 9
+    assert len(before) == len(NotificationKind)
     assert {(enabled, changed) for _, enabled, changed in before} == {(False, at(deps, 0))}
     with respx.mock(assert_all_called=False) as mock:
         mock.post(url_of(T)).respond(200)
@@ -676,10 +680,18 @@ async def test_notifications_work_right_after_migration(
                 user.is_admin = True
                 await scope.telegram.save(chat_id="42", token=Secret(T))
                 await scope.commit()
-            shop = await seed_shop(
-                old, engine, tenant, state="connected", merchant_uid="30001", version=1
-            )
-            await asyncio.to_thread(command.upgrade, config, "0014")
+            # строка магазина - прямым запросом: модель знает столбцы поздних миграций
+            shop = uuid.uuid4()
+            async with engine.begin() as conn:
+                await conn.execute(
+                    text(
+                        "INSERT INTO shop (id, tenant_id, merchant_uid, login_enc, password_enc, "
+                        "session_enc, connection_state, connection_version) "
+                        "VALUES (:id, :t, '30001', :b, :b, :b, 'connected', 1)"
+                    ),
+                    {"id": shop, "t": tenant, "b": b"x"},
+                )
+            await asyncio.to_thread(command.upgrade, config, "head")
 
             with respx.mock(assert_all_called=False) as mock:
                 mock.post(url_of(T)).respond(200)
@@ -695,10 +707,16 @@ async def test_notifications_work_right_after_migration(
                 ]
                 # Все восемь включены, и каждый вид реально отправляется.
                 shown = await api.get("/api/notifications/settings")
-                assert shown.json() == {"settings": {k.value: True for k in NotificationKind}}
+                defaults = {
+                    k.value: k not in NOTIFICATIONS_OFF_BY_DEFAULT for k in NotificationKind
+                }
+                assert shown.json() == {"settings": defaults}
                 for kind in NotificationKind:
-                    assert await notifier.deliver(tenant, kind, "x") == "sent"
-                assert len(sent_messages(mock)) == 2 + len(NotificationKind)
+                    # виды, выключенные по умолчанию, без строки выбора не отправляются
+                    expected = "disabled" if kind in NOTIFICATIONS_OFF_BY_DEFAULT else "sent"
+                    assert await notifier.deliver(tenant, kind, "x") == expected
+                on = len(NotificationKind) - len(NOTIFICATIONS_OFF_BY_DEFAULT)
+                assert len(sent_messages(mock)) == 2 + on
         finally:
             await notifier.aclose()
             await database.dispose()

@@ -329,6 +329,10 @@ class FakeKaspiClient:
         # очереди ответов: непустая очередь отдаёт первый элемент, пустая - ответ по умолчанию
         self.find_results: list[ListedProduct | BaseException | None] = []
         self.verify_results: list[PriceVerification | BaseException] = []
+        # `read_availability` (этап 31): True - в продаже, False - снят, None - товара нет (404)
+        self.state_available = True  # поле `available` чтения товара (`get_product`)
+        self.availability: bool | None = True
+        self.availability_results: list[bool | BaseException | None] = []
         self.login_results: list[LoggedIn | CodeRequired | BaseException] = []
         self.set_price_gate: asyncio.Event | None = None
         self.session_changed = False
@@ -419,7 +423,7 @@ class FakeKaspiClient:
                 "sku": sku,
                 "masterSku": f"master-{sku}",
                 "title": "Товар",
-                "available": True,
+                "available": self.state_available,
                 "cities": [
                     {
                         "id": city,
@@ -465,6 +469,18 @@ class FakeKaspiClient:
             return item
         return PriceVerification(applied=True, listing=None, mismatches={}, store_anomalies=())
 
+    async def read_availability(
+        self, session: KaspiSession, merchant_uid: str, sku: str
+    ) -> bool | None:
+        await self._enter("read_availability", sku)
+        self._touch(session)
+        if self.availability_results:
+            item = self.availability_results.pop(0)
+            if isinstance(item, BaseException):
+                raise item
+            return item
+        return self.availability
+
     async def login(
         self, credentials: KaspiCredentials, previous: KaspiSession | None = None
     ) -> LoggedIn | CodeRequired:
@@ -482,6 +498,17 @@ class FakeKaspiClient:
 
 
 def not_applied() -> PriceVerification:
+    """Запись не применилась, строка товара в ответе есть (цены не совпали): ошибка на 300 с."""
+    return PriceVerification(
+        applied=False,
+        listing=listed_product("sku", "uid", 100),
+        mismatches={},
+        store_anomalies=(),
+    )
+
+
+def row_gone() -> PriceVerification:
+    """Запись не применилась и строки товара нет (этап 31): ошибка не раньше 600 с."""
     return PriceVerification(applied=False, listing=None, mismatches={}, store_anomalies=())
 
 

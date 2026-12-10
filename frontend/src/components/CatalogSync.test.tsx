@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { SyncResult } from "@/api/types";
-import { fill, t } from "@/i18n";
+import { t } from "@/i18n";
 import { makeShop } from "@/test/fixtures";
 import { htmlResponse, jsonResponse, stubFetch } from "@/test/http";
 import { CatalogSync } from "./CatalogSync";
@@ -21,7 +21,8 @@ function result(o: Partial<SyncResult> = {}): SyncResult {
     outcome: "synced",
     added: 3,
     updated: 1,
-    missing: 2,
+    hidden: 2,
+    hiding_skipped: false,
     retry_after_seconds: null,
     shop: connected(),
     ...o,
@@ -57,16 +58,24 @@ describe("CatalogSync (Т28)", () => {
     await screen.findByRole("button", { name: t.ui.syncCatalog });
   });
 
-  it("synced — итог «Добавлено 3, обновлено 1, нет в кабинете 2» и onShop", async () => {
+  it("synced — итог «Добавлено 3, обновлено 1, скрыто снятых с продажи 2» и onShop (Т48)", async () => {
     const onShop = vi.fn();
     fetchMock.mockResolvedValue(jsonResponse(200, result()));
     render(<CatalogSync shop={connected()} onShop={onShop} />);
     fireEvent.click(button());
     expect(
-      await screen.findByText(fill(t.ui.syncDone, { added: 3, updated: 1, missing: 2 })),
+      await screen.findByText("Добавлено 3, обновлено 1, скрыто снятых с продажи 2"),
     ).toBeInTheDocument();
-    expect(t.ui.syncDone).toContain("Добавлено");
+    expect(screen.queryByText(t.ui.syncHidingSkipped)).toBeNull();
     expect(onShop).toHaveBeenCalledWith(connected());
+  });
+
+  it("hiding_skipped — строка о короткой выдаче (Т48)", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, result({ hidden: 0, hiding_skipped: true })));
+    render(<CatalogSync shop={connected()} onShop={vi.fn()} />);
+    fireEvent.click(button());
+    expect(await screen.findByText(/Снятые с продажи не скрыты: Kaspi вернул/)).toBeInTheDocument();
+    expect(screen.getByText(/Повторите загрузку позже/)).toBeInTheDocument();
   });
 
   it("409 sync_in_progress — не ошибка: статус «Каталог загружается», магазин перечитан (Т25)", async () => {

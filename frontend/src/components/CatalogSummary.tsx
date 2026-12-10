@@ -29,6 +29,7 @@ function Totals({ shop, syncedAt }: { shop: Shop; syncedAt: string }) {
               {fill(t.ui.trackedCount, { n: data.tracked ?? 0 })}
             </Link>
           </p>
+          {data.off_sale ? <p>{fill(t.ui.offSaleSummary, { n: data.off_sale })}</p> : null}
         </>
       ) : null}
     </>

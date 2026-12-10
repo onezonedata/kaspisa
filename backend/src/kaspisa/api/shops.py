@@ -151,12 +151,13 @@ async def get_shop(shop_id: uuid.UUID, principal: CurrentPrincipal, deps: Deps) 
 async def catalog_summary(
     shop_id: uuid.UUID, principal: CurrentPrincipal, deps: Deps
 ) -> CatalogSummaryOut:
-    """Число товаров и отслеживаемых: счёт в базе, без предела каталога."""
+    """Число товаров в продаже, отслеживаемых и скрытых снятых: счёт в базе, без предела."""
     async with deps.database.tenant(principal.tenant_id) as scope:
         if await scope.shops.get(shop_id) is None:
             raise ApiError(404, "not_found")
         total, tracked = await scope.products.count_for_shop(shop_id)
-    return CatalogSummaryOut(total=total, tracked=tracked)
+        off_sale = await scope.products.count_off_sale(shop_id)
+    return CatalogSummaryOut(total=total, tracked=tracked, off_sale=off_sale)
 
 
 @router.put("/{shop_id}/credentials")
@@ -209,6 +210,12 @@ async def update_settings(
             for name in _JOURNALED_FIELDS
             if name in body.model_fields_set and before[name] != _code(getattr(shop, name))
         ]
+        changed = {change["field"]: change for change in changes}
+        if "min_reached" in changed or (
+            "seller_bonus" in changed and changed["seller_bonus"]["new"] == "off"
+        ):
+            # метки недостижимых продавцов теряют силу сразу, до пересчёта товаров (ADR 0048)
+            await scope.products.clear_bonus_marks(shop.id)
         if changes:
             await scope.owner_events.add(
                 kind=OwnerEventKind.SHOP_SETTINGS_CHANGED,
@@ -244,12 +251,19 @@ def _plain(value: object) -> object:
 
 # Поля настроек магазина, которые пишутся в журнал, в порядке показа (ADR 0044).
 # Режим бота сюда не входит: его пишет событие `bot_mode_changed`.
-_JOURNALED_FIELDS = ("strategy", "min_reached", "city_id", "default_step")
+_JOURNALED_FIELDS = ("strategy", "min_reached", "city_id", "default_step", "seller_bonus")
 
 
 def _code(value: object) -> str | None:
-    """Значение поля как строка-код для `changes`; `None` остаётся `None`."""
-    return None if value is None else str(_plain(value))
+    """Значение поля как строка-код для `changes`; `None` остаётся `None`.
+
+    Логическое значение - коды `on` / `off`, как у переключателей уведомлений.
+    """
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    return str(_plain(value))
 
 
 @router.post("/{shop_id}/halt/clear")

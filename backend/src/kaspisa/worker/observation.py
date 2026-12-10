@@ -4,20 +4,36 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import TypeGuard
 
 from kaspisa.kaspi.models import Offer as KaspiOffer
 from kaspisa.kaspi.models import OffersPage
-from kaspisa.pricing import Offer
+from kaspisa.kaspi.public import OFFERS_PAGE_SIZE
+from kaspisa.pricing import Offer, Unreachable
+
+__all__ = [
+    "OFFERS_PAGE_SIZE",
+    "Observation",
+    "card_longer",
+    "cheapest_competitor",
+    "first_place_of",
+    "more_offers_unseen",
+    "observe",
+    "own_price",
+    "parse_unreachable",
+    "position_of",
+    "to_pricing_offers",
+]
 
 
 @dataclass(frozen=True)
 class Observation:
     """Числа товара для интерфейса.
 
-    position — место своего магазина, если он есть среди прочитанных продавцов.
-    position_over — N, если своего магазина нет среди N прочитанных, а карточка длиннее
-    (интерфейс показывает «N+»). Оба поля None, если карточка прочитана целиком и своего
-    магазина в ней нет или если прочитанных продавцов нет вовсе (ADR 0016).
+    position — место своего магазина: номер его первой строки в ответе Kaspi (ADR 0048).
+    position_over — размер страницы, если своего магазина на странице нет, а карточка длиннее
+    (интерфейс показывает «20+»). Оба поля None, если карточка прочитана целиком и своего
+    магазина в ней нет или если прочитанных продавцов нет вовсе.
     """
 
     position: int | None
@@ -26,9 +42,16 @@ class Observation:
     first_place_price: int
 
 
-def position_of(offers: Sequence[KaspiOffer], own_merchant_id: str, own_price: int) -> int:
-    """1 + число чужих предложений строго дешевле своей цены."""
-    return 1 + sum(1 for o in offers if o.merchant_id != own_merchant_id and o.price < own_price)
+def position_of(offers: Sequence[KaspiOffer], own_merchant_id: str) -> int | None:
+    """Номер (с 1) первой строки своего магазина в ответе Kaspi; `None`, если его нет.
+
+    Может быть на 1 меньше, чем в карточке на сайте: продавец, показанный только для отдельной
+    зоны доставки, в ответ не попадает (ADR 0048).
+    """
+    for index, offer in enumerate(offers, start=1):
+        if offer.merchant_id == own_merchant_id:
+            return index
+    return None
 
 
 def first_place_of(offers: Sequence[KaspiOffer], own_merchant_id: str, own_price: int) -> int:
@@ -37,8 +60,14 @@ def first_place_of(offers: Sequence[KaspiOffer], own_merchant_id: str, own_price
 
 
 def more_offers_unseen(page: OffersPage) -> bool:
-    """В карточке есть продавцы за прочитанными страницами."""
+    """В карточке есть продавцы за прочитанными: `total` считает и скрытого продавца."""
     return page.total > len(page.offers)
+
+
+def card_longer(page: OffersPage) -> bool:
+    """Карточка длиннее страницы Kaspi: «20+» ставится по размеру страницы, а не по числу строк,
+    иначе скрытый продавец дал бы ложное «19+» (ADR 0048)."""
+    return page.total > OFFERS_PAGE_SIZE
 
 
 def observe(
@@ -47,23 +76,48 @@ def observe(
     own_merchant_id: str,
     own_price: int,
 ) -> Observation:
-    """Позиция, «N+», число конкурентов из `total` (без своего магазина, если он в выдаче)
-    и цена первого места (ADR 0016).
+    """Место по порядку Kaspi, «20+», число конкурентов из `total` (без своего магазина, если он
+    в выдаче) и цена первого места (ADR 0016, 0048).
     """
     offers = page.offers
-    own_found = any(o.merchant_id == own_merchant_id for o in offers)
-    position: int | None = None
+    position = position_of(offers, own_merchant_id)
     position_over: int | None = None
-    if own_found:
-        position = position_of(offers, own_merchant_id, own_price)
-    elif offers and more_offers_unseen(page):
-        position_over = len(offers)
+    if position is None and offers and card_longer(page):
+        position_over = OFFERS_PAGE_SIZE
     return Observation(
         position=position,
         position_over=position_over,
-        competitors_count=max(0, page.total - (1 if own_found else 0)),
+        competitors_count=max(0, page.total - (0 if position is None else 1)),
         first_place_price=first_place_of(offers, own_merchant_id, own_price),
     )
+
+
+def parse_unreachable(raw: object) -> list[Unreachable]:
+    """Метки недостижимых продавцов из столбца товара (ADR 0048).
+
+    При любой ошибке формата (не список, не объект, нет ключа, не тот тип, цена меньше 1)
+    возвращает пустой список целиком: испорченная память не должна ронять цикл.
+    """
+    if not isinstance(raw, list):
+        return []
+    marks: list[Unreachable] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            return []
+        merchant_id = item.get("merchant_id")
+        price = item.get("price")
+        min_price = item.get("min_price")
+        if not isinstance(merchant_id, str) or not merchant_id:
+            return []
+        # bool - подкласс int: True как цена - ошибка формата
+        if not (_is_price(price) and _is_price(min_price)):
+            return []
+        marks.append(Unreachable(merchant_id, price, min_price))
+    return marks
+
+
+def _is_price(value: object) -> TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
 
 
 def cheapest_competitor(offers: Sequence[KaspiOffer], own_merchant_id: str) -> KaspiOffer | None:

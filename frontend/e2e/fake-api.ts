@@ -5,6 +5,7 @@ import type {
   CatalogSummaryOut,
   ConnectResult,
   ErrorOut,
+  NotificationKind,
   PendingWrite,
   PriceChange,
   PriceChangePage,
@@ -22,6 +23,17 @@ import { makePendingWrite, makePriceChange, makeProduct, makeShop } from "../src
 const PRICE_MAX = 100_000_000;
 const isPrice = (v: unknown): v is number =>
   typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= PRICE_MAX;
+/** Все 28 видов уведомлений; сервер отдаёт выбор целиком (ADR 0049). */
+const NOTIFY_KINDS: Record<NotificationKind, boolean> = {
+  new_device: true, min_price_lowered: true, bot_live: true, user_added: true, user_removed: true,
+  shop_added_removed: true, bot_halted: true, new_version: true, stock_reset: true,
+  reauth_needed: true, worker_idle: true, catalog_stale: false, write_refused: true,
+  write_unconfirmed: false, product_missing: true, check_failing: false,
+  recommended_no_competitors: true, recommended_all_at_min: true, recommended_by_option: true,
+  capped_at_recommended: false, min_by_option: true, min_floor: true, not_first_place: true,
+  own_offer_missing: true, price_out_of_bounds: true, bounds_missing: false,
+  competitors_unseen: false, daily_summary: false,
+};
 const PRODUCT_KEYS = ["tracked", "min_price", "max_price", "step"];
 const BULK_KEYS = ["tracked", "step"];
 
@@ -60,7 +72,7 @@ export class FakeApi {
   priceChanges: PriceChange[] = [];
   /** Настройки Telegram (GET /notifications/telegram); по умолчанию не настроен. */
   telegram: { token_set: boolean; chat_id: string | null } = { token_set: false, chat_id: null };
-  /** Выбор уведомлений (GET /notifications/settings); пустой — всё включено. */
+  /** Правки выбора уведомлений поверх умолчаний сервера (GET /notifications/settings). */
   notifySettings: Record<string, boolean> = {};
   /** Открытые записи цены по id товара; `outside_bounds` считается по формуле сервера. */
   pendingWrites = new Map<number, PendingWrite>();
@@ -151,7 +163,7 @@ export class FakeApi {
       return json(route, 200, this.telegram);
     }
     if (method === "GET" && path === "/notifications/settings") {
-      return json(route, 200, { settings: this.notifySettings });
+      return json(route, 200, { settings: { ...NOTIFY_KINDS, ...this.notifySettings } });
     }
 
     const shop = this.shopRoute(route, method, path);
@@ -314,7 +326,8 @@ export class FakeApi {
           outcome: "synced",
           added: this.products.length - before,
           updated: before,
-          missing: 0,
+          hidden: 0,
+          hiding_skipped: false,
           retry_after_seconds: null,
           shop,
         };
@@ -326,6 +339,7 @@ export class FakeApi {
       const body: CatalogSummaryOut = {
         total: this.products.length,
         tracked: this.products.filter((p) => p.tracked).length,
+        off_sale: 0,
       };
       return json(route, 200, body);
     }
@@ -371,7 +385,7 @@ export class FakeApi {
       const targets = (ids as number[]).map((id) => this.products.find((p) => p.id === id));
       if (targets.some((p) => p === undefined)) return this.error(route, 404, "not_found");
       for (const p of targets as Product[]) Object.assign(p, sent.changes);
-      return json(route, 200, { updated: targets.length });
+      return json(route, 200, { updated: targets.length, skipped: 0 });
     }
     const read = /^\/products\/(\d+)\/price-read$/.exec(sub);
     if (read && method === "POST") return this.priceReadRoute(route, Number(read[1]));
