@@ -129,6 +129,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Cities
+         * @description Справочник городов; нужна сессия.
+         *
+         *     Справочник общий для установки и данных арендатора не содержит, поэтому фильтра
+         *     по арендатору здесь нет.
+         */
+        get: operations["list_cities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/events": {
         parameters: {
             query?: never;
@@ -611,6 +634,16 @@ export interface components {
             total: number | null;
             /** Tracked */
             tracked: number | null;
+        };
+        /**
+         * CityOut
+         * @description Город справочника сверки (ADR 0052).
+         */
+        CityOut: {
+            /** City Id */
+            city_id: string;
+            /** Name */
+            name: string;
         };
         /** CodeIn */
         CodeIn: {
@@ -1301,6 +1334,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserOut"];
+                };
+            };
+            /** @description Ошибка */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    list_cities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CityOut"][];
                 };
             };
             /** @description Ошибка */

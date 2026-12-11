@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Product, ProductPage } from "@/api/types";
 import { fill, t } from "@/i18n";
+import { COLUMNS_KEY, DEFAULT_PREFS, moveColumn, parseColumnPrefs } from "@/lib/columns";
 import { formatDateTime, formatPrice } from "@/lib/format";
 import { makeProduct } from "@/test/fixtures";
 import { jsonResponse, sentBody, stubFetch } from "@/test/http";
@@ -11,6 +12,7 @@ import { ProductsTable } from "./ProductsTable";
 const SHOP = makeProduct().shop_id;
 let fetchMock: ReturnType<typeof stubFetch>;
 beforeEach(() => {
+  localStorage.clear();
   fetchMock = stubFetch();
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -145,41 +147,146 @@ describe("ProductsTable: выключатель «Отслеживать» (Т30
   });
 });
 
-describe("ProductsTable: подписи отслеживания (Т27)", () => {
-  it("текст состояния в строке, переключатель и флажок — разные роли, заголовки столбцов", async () => {
-    fetchMock.mockResolvedValue(
-      jsonResponse(
-        200,
-        page([
-          makeProduct({ id: 1, sku: "SKU-1", tracked: true }),
-          makeProduct({ id: 2, sku: "SKU-2", tracked: false }),
-        ]),
+describe("ProductsTable: «глаз» отслеживания (Т31, ADR 0052)", () => {
+  const twoRows = () =>
+    page([
+      makeProduct({ id: 1, sku: "SKU-1", tracked: true }),
+      makeProduct({ id: 2, sku: "SKU-2", tracked: false }),
+    ]);
+
+  it("кнопка-переключатель: постоянное имя, состояние в aria-checked и title, текста состояния нет", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, twoRows()));
+    render(<ProductsTable shopId={SHOP} />);
+    await screen.findByText("SKU-1");
+    const on = within(row("SKU-1")).getByRole("switch", { name: "Отслеживать SKU-1" });
+    const off = within(row("SKU-2")).getByRole("switch", { name: "Отслеживать SKU-2" });
+    expect(on.tagName).toBe("BUTTON");
+    expect(on).toHaveAttribute("aria-checked", "true");
+    expect(on).toHaveAttribute("title", t.ui.trackedOn);
+    expect(on).not.toHaveAttribute("data-tone");
+    expect(off).toHaveAttribute("aria-checked", "false");
+    expect(off).toHaveAttribute("title", t.ui.trackedOff);
+    expect(off).toHaveAttribute("data-tone", "untracked");
+    expect(within(row("SKU-1")).queryByText(t.ui.trackedOn)).toBeNull();
+    expect(within(row("SKU-2")).queryByText(t.ui.trackedOff)).toBeNull();
+    // Флажок выбора строки — другой элемент и другая роль.
+    const pick = within(row("SKU-1")).getByRole("checkbox");
+    expect(pick).not.toBe(on);
+    expect(pick).not.toBeChecked();
+  });
+
+  it("нажатие шлёт PATCH {tracked:false}, после ответа aria-checked=false", async () => {
+    fetchMock.mockImplementation((url: string, init: RequestInit) =>
+      Promise.resolve(
+        init.method === "PATCH"
+          ? jsonResponse(200, makeProduct({ id: 1, sku: "SKU-1", tracked: false }))
+          : jsonResponse(200, twoRows()),
       ),
     );
     render(<ProductsTable shopId={SHOP} />);
     await screen.findByText("SKU-1");
-    expect(within(row("SKU-1")).getByText(t.ui.trackedOn)).toBeInTheDocument();
-    expect(within(row("SKU-2")).getByText(t.ui.trackedOff)).toBeInTheDocument();
-    expect(within(row("SKU-1")).getByRole("switch")).toBeChecked();
-    expect(within(row("SKU-1")).getByRole("checkbox")).not.toBeChecked();
+    fireEvent.click(screen.getByRole("switch", { name: "Отслеживать SKU-1" }));
+    await vi.waitFor(() =>
+      expect(screen.getByRole("switch", { name: "Отслеживать SKU-1" })).toHaveAttribute(
+        "aria-checked",
+        "false",
+      ),
+    );
+    const patch = fetchMock.mock.calls.find((c) => (c[1] as RequestInit).method === "PATCH");
+    expect(JSON.parse((patch?.[1] as RequestInit).body as string)).toEqual({ tracked: false });
+  });
+
+  it("заголовки «Выбор» и «Отслеживать» остаются в тексте (скрыты только визуально)", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, twoRows()));
+    render(<ProductsTable shopId={SHOP} />);
+    await screen.findByText("SKU-1");
     const headers = screen.getAllByRole("columnheader").map((h) => h.textContent);
     expect(headers).toContain("Выбор");
     expect(headers).toContain("Отслеживать");
+    for (const name of [t.ui.colSelect, t.ui.colTrack]) {
+      expect(screen.getByText(name, { selector: "th span" })).toHaveClass("sr-only");
+    }
+  });
+});
+
+describe("ProductsTable: «Проблемы» (Т30, ADR 0052)", () => {
+  it("заголовок «Проблемы», слова «Отказ» нет; подпись фильтра «Есть проблема»", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, page(rows(1))));
+    render(<ProductsTable shopId={SHOP} />);
+    await screen.findByText("SKU-1");
+    const headers = screen.getAllByRole("columnheader").map((h) => h.textContent);
+    expect(headers).toContain("Проблемы");
+    expect(headers).not.toContain("Отказ");
+    expect(screen.getByLabelText("Есть проблема")).toBeInTheDocument();
   });
 });
 
 describe("ProductsTable: колонки (Т64)", () => {
-  it("14 колонок: без «Автоснижение» и «Автоповышение», «Макс.» стала «Рек.»", async () => {
+  it("13 столбцов: «Товар» вместо «Артикул» и «Название», без «Автоснижение» и «Автоповышение», «Макс.» стала «Рек.»", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, page([makeProduct({ sku: "SKU-1" })], 1)));
     render(<ProductsTable shopId={SHOP} />);
     await screen.findByText("SKU-1");
     const headers = screen.getAllByRole("columnheader").map((h) => h.textContent);
-    expect(headers).toHaveLength(14);
+    expect(headers).toHaveLength(13);
+    expect(headers).toContain("Товар");
+    expect(headers).not.toContain("Артикул");
+    expect(headers).not.toContain("Название");
     expect(headers).not.toContain("Автоснижение");
     expect(headers).not.toContain("Автоповышение");
     expect(headers).not.toContain("Макс.");
     expect(headers).toContain("Рек.");
-    expect(within(row("SKU-1")).getAllByRole("cell")).toHaveLength(14);
+    expect(within(row("SKU-1")).getAllByRole("cell")).toHaveLength(13);
+  });
+});
+
+describe("ProductsTable: столбец «Товар» (Т32, ADR 0052)", () => {
+  it("название — ссылка на карточку, артикул — в отдельном .sku", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, page(rows(1))));
+    render(<ProductsTable shopId={SHOP} />);
+    await screen.findByText("SKU-1");
+    const product = cell("SKU-1", t.ui.colProduct);
+    expect(product).toHaveClass("product-cell");
+    const link = within(product).getByRole("link", { name: "Товар 1" });
+    expect(link).toHaveAttribute("href", `/shops/${SHOP}/products/1`);
+    const sku = product.querySelector(".sku");
+    expect(sku).toHaveTextContent("SKU-1");
+    expect(link).not.toContainElement(sku as HTMLElement);
+  });
+});
+
+describe("ProductsTable: ссылка на сайт Kaspi (Т28, ADR 0052)", () => {
+  const linkName = fill(t.ui.kaspiLinkRow, { sku: "SKU-1" });
+  const product = () => [makeProduct({ id: 1, sku: "SKU-1", master_sku: "108382478" })];
+
+  it("город магазина известен — ссылка-иконка в новой вкладке", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, page(product())));
+    render(<ProductsTable shopId={SHOP} cityId="710000000" />);
+    await screen.findByText("SKU-1");
+    const link = within(row("SKU-1")).getByRole("link", { name: linkName });
+    expect(link).toHaveAttribute("href", "https://kaspi.kz/shop/p/-108382478/?c=710000000");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    expect(link).toHaveAttribute("title", t.ui.kaspiLink);
+  });
+
+  it("у магазина нет города (null) — ссылка в Астану", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, page(product())));
+    render(<ProductsTable shopId={SHOP} cityId={null} />);
+    await screen.findByText("SKU-1");
+    expect(within(row("SKU-1")).getByRole("link", { name: linkName })).toHaveAttribute(
+      "href",
+      "https://kaspi.kz/shop/p/-108382478/?c=710000000",
+    );
+  });
+
+  it("город неизвестен (магазин не загружен) — ссылки нет, на её месте невидимая заглушка", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, page(product())));
+    render(<ProductsTable shopId={SHOP} />);
+    await screen.findByText("SKU-1");
+    expect(within(row("SKU-1")).queryByRole("link", { name: linkName })).toBeNull();
+    const stub = row("SKU-1").querySelector("span.ext-link");
+    expect(stub).not.toBeNull();
+    expect(stub).toHaveAttribute("aria-hidden", "true");
   });
 });
 
@@ -648,7 +755,7 @@ describe("ProductsTable: массовая правка (Т33, Т34)", () => {
 describe("ProductsTable: вид таблицы (Т22)", () => {
   const tracked = { tracked: true, min_price: 100, max_price: 200, decision_reason: "undercut_first" } as const;
 
-  it("тон состояния в ячейке «Проверка», «Отслеживать» и «Отказ»", async () => {
+  it("тон состояния в ячейке «Проверка», «Отслеживать» и «Проблемы»", async () => {
     fetchMock.mockResolvedValue(
       jsonResponse(
         200,
@@ -717,5 +824,120 @@ describe("ProductsTable: «Обновить» (Т47)", () => {
     await vi.waitFor(() => expect(listUrls().length).toBe(count + 1));
     expect(lastList()).toBe(last);
     expect(last).toContain("tracked=true");
+  });
+});
+
+describe("ProductsTable: меню «Столбцы» (Т35–Т39, Т52, Т53, ADR 0052)", () => {
+  const headers = () => screen.getAllByRole("columnheader").map((h) => h.textContent);
+  const stored = () => parseColumnPrefs(localStorage.getItem(COLUMNS_KEY));
+  const up = (name: string) => screen.getByRole("button", { name: fill(t.ui.columnUp, { name }) });
+  const down = (name: string) => screen.getByRole("button", { name: fill(t.ui.columnDown, { name }) });
+  const summary = () => screen.getByText(t.ui.columnsMenu, { selector: "summary" });
+
+  async function renderTable() {
+    fetchMock.mockResolvedValue(jsonResponse(200, page(rows(1))));
+    const view = render(<ProductsTable shopId={SHOP} />);
+    await screen.findByText("SKU-1");
+    return view;
+  }
+
+  it("Т35: «Выше: Мин.» ставит «Мин.» третьим, «Отслеживать» четвёртым; настройка сохранена", async () => {
+    await renderTable();
+    fireEvent.click(up(t.ui.colMin));
+    expect(headers().slice(0, 4)).toEqual(["Выбор", "Товар", "Мин.", "Отслеживать"]);
+    expect(stored()).toEqual(moveColumn(DEFAULT_PREFS, "min", -1));
+  });
+
+  it("Т36: снятие галочки «Шаг» убирает столбец; новая отрисовка читает сохранённое", async () => {
+    const first = await renderTable();
+    expect(headers()).toContain(t.ui.colStep);
+    fireEvent.click(screen.getByRole("checkbox", { name: t.ui.colStep }));
+    expect(headers()).not.toContain(t.ui.colStep);
+    expect(within(row("SKU-1")).getAllByRole("cell")).toHaveLength(12);
+    expect(stored().hidden).toEqual(["step"]);
+    first.unmount();
+    await renderTable();
+    expect(headers()).not.toContain(t.ui.colStep);
+  });
+
+  it("Т37: «Сбросить» возвращает порядок, все 13 столбцов и удаляет ключ хранилища", async () => {
+    await renderTable();
+    fireEvent.click(up(t.ui.colMin));
+    fireEvent.click(screen.getByRole("checkbox", { name: t.ui.colStep }));
+    expect(headers()).toHaveLength(12);
+    fireEvent.click(screen.getByRole("button", { name: t.ui.columnsReset }));
+    expect(headers()).toHaveLength(13);
+    expect(headers()[2]).toBe("Отслеживать");
+    expect(headers()[3]).toBe("Мин.");
+    expect(localStorage.getItem(COLUMNS_KEY)).toBeNull();
+  });
+
+  it("Т38: закреплённые столбцы нельзя скрыть или сдвинуть правкой хранилища; в меню их нет", async () => {
+    localStorage.setItem(
+      COLUMNS_KEY,
+      JSON.stringify({ order: ["price", "select", "product"], hidden: ["select", "product"] }),
+    );
+    await renderTable();
+    expect(headers().slice(0, 3)).toEqual(["Выбор", "Товар", "Текущая цена"]);
+    expect(screen.queryByRole("checkbox", { name: t.ui.colSelect })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: t.ui.colProduct })).toBeNull();
+    expect(screen.getByText(t.ui.columnsPinnedHint)).toBeInTheDocument();
+  });
+
+  it("Т39: устаревшие ключи отбрасываются, остальные столбцы идут по умолчанию", async () => {
+    localStorage.setItem(
+      COLUMNS_KEY,
+      JSON.stringify({ order: ["sku", "autoLower", "check"], hidden: ["sku", "title"] }),
+    );
+    await renderTable();
+    expect(headers()).toHaveLength(13);
+    expect(headers().slice(0, 3)).toEqual(["Выбор", "Товар", t.ui.colCheck]);
+    expect(headers().slice(3)).toEqual([
+      "Отслеживать",
+      t.ui.colMin,
+      t.ui.colMax,
+      t.ui.colStep,
+      t.ui.colPrice,
+      t.ui.colPosition,
+      t.ui.colCompetitors,
+      t.ui.colFirstPrice,
+      t.ui.colPriceRead,
+      t.ui.colRefusal,
+    ]);
+  });
+
+  it("Т52: на краю фокус остаётся на кнопке с aria-disabled, нажатие ничего не меняет", async () => {
+    await renderTable();
+    const minUp = up(t.ui.colMin);
+    minUp.focus();
+    fireEvent.click(minUp);
+    expect(document.activeElement).toBe(up(t.ui.colMin));
+    expect(up(t.ui.colMin)).toHaveAttribute("aria-disabled", "true");
+    const order = headers();
+    const saved = localStorage.getItem(COLUMNS_KEY);
+    fireEvent.click(up(t.ui.colMin));
+    expect(headers()).toEqual(order);
+    expect(localStorage.getItem(COLUMNS_KEY)).toBe(saved);
+    expect(document.activeElement).toBe(up(t.ui.colMin));
+    for (const button of within(summary().closest("details") as HTMLElement).getAllByRole("button")) {
+      expect(button).not.toHaveAttribute("disabled");
+    }
+    expect(down(t.ui.colRefusal)).toHaveAttribute("aria-disabled", "true");
+    expect(down(t.ui.colMin)).not.toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("Т53: Esc закрывает открытое меню и возвращает фокус на «Столбцы»; в закрытом ничего не делает", async () => {
+    await renderTable();
+    const details = summary().closest("details") as HTMLDetailsElement;
+    details.open = true;
+    const checkbox = screen.getByRole("checkbox", { name: t.ui.colStep });
+    checkbox.focus();
+    fireEvent.keyDown(checkbox, { key: "Escape" });
+    expect(details.open).toBe(false);
+    expect(document.activeElement).toBe(summary());
+    summary().focus();
+    fireEvent.keyDown(summary(), { key: "Escape" });
+    expect(details.open).toBe(false);
+    expect(document.activeElement).toBe(summary());
   });
 });

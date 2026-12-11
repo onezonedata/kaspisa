@@ -15,6 +15,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from kaspisa import __version__
 from kaspisa.api import (
     auth,
+    cities,
     connect,
     events,
     journal,
@@ -25,6 +26,7 @@ from kaspisa.api import (
     version,
 )
 from kaspisa.api.catalog_state import ApiSyncLock
+from kaspisa.api.cities import load_cities
 from kaspisa.api.deps import RENEWED_COOKIE_STATE, ApiDeps, ApiSettings
 from kaspisa.api.errors import error_response, install_error_handlers
 from kaspisa.api.notifications import background_notifications
@@ -130,6 +132,7 @@ async def _production_deps(app: FastAPI) -> AsyncIterator[None]:
         release_check=ReleaseCheck(api_settings.update_repo, app_version("kaspisa")),
         notifier=notifier,
         install_method=api_settings.install_method,
+        cities=load_cities(api_settings.cities_file),
     )
     try:
         # Выход из контекста останавливает цикл и закрывает `Notifier`.
@@ -179,6 +182,7 @@ def create_app(deps: ApiDeps | None = None) -> FastAPI:
     ):
         app.include_router(router, responses=errors)
     app.include_router(version.router, responses=errors)
+    app.include_router(cities.router, responses=errors)
 
     @app.get("/health")
     async def health() -> dict[str, str]:

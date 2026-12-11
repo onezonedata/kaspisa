@@ -79,6 +79,7 @@ EXPECTED_PATHS: dict[str, set[str]] = {
     "/api/shops/{shop_id}/price-changes": {"GET"},
     "/api/shops/{shop_id}/catalog-summary": {"GET"},
     "/api/version": {"GET"},
+    "/api/cities": {"GET"},
     "/api/notifications/telegram": {"GET", "PUT", "DELETE"},
     "/api/notifications/telegram/test": {"POST"},
     "/api/notifications/settings": {"GET", "PUT"},
@@ -184,6 +185,7 @@ async def test_secrets_are_in_no_response_or_log(
     await call(client, "GET", sid + "/price-changes", base + "/price-changes")
     await call(client, "GET", sid + "/catalog-summary", base + "/catalog-summary")
     await call(client, "GET", "/api/version", "/api/version")
+    await call(client, "GET", "/api/cities", "/api/cities")
     telegram = "/api/notifications/telegram"
     with respx.mock(assert_all_called=False) as telegram_mock:
         telegram_mock.post(url__startswith="https://api.telegram.org/bot").respond(200)
@@ -317,7 +319,7 @@ async def test_no_encryption_key_route(deps: ApiDeps, monkeypatch: pytest.Monkey
 
 
 async def test_openapi_full_set(deps: ApiDeps) -> None:
-    """Т68: 18 путей `/api` и `/health`, методы по разделу 5, схема ответа успеха."""
+    """Т68: все пути `/api` и `/health`, методы по разделу 5, схема ответа успеха."""
     schema = create_app(deps).openapi()["paths"]
 
     assert {path: {m.upper() for m in ops} for path, ops in schema.items()} == EXPECTED_PATHS

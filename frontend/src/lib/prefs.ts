@@ -38,6 +38,16 @@ export function writePref(key: string, value: string): boolean {
   }
 }
 
+/** Удаляет значение; `false`, если хранилище недоступно. */
+export function removePref(key: string): boolean {
+  try {
+    localStorage.removeItem(key);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Действующая тема: атрибут, иначе системная, иначе светлая. */
 export function currentTheme(): Theme {
   if (typeof document === "undefined") return "light";

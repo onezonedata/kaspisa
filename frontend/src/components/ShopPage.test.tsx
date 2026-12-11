@@ -1,9 +1,9 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { t } from "@/i18n";
 import { makeShop } from "@/test/fixtures";
-import { jsonResponse, stubFetch } from "@/test/http";
+import { jsonResponse, type stubFetch } from "@/test/http";
 import { ShopPage } from "./ShopPage";
 import { ShellShopProvider, ShellUserProvider } from "./shell-shop";
 
@@ -13,9 +13,22 @@ vi.mock("next/navigation", () => ({
   useParams: () => ({ shopId: "11111111-1111-4111-8111-111111111111" }),
 }));
 
+// Справочник городов отвечает отдельно: fetchMock видит только запросы магазина,
+// поэтому порядок ответов и число вызовов в тестах не зависят от /api/cities.
 let fetchMock: ReturnType<typeof stubFetch>;
+let citiesCalls: number;
+let citiesResponse: () => Response;
 beforeEach(() => {
-  fetchMock = stubFetch();
+  fetchMock = vi.fn();
+  citiesCalls = 0;
+  citiesResponse = () => jsonResponse(200, []);
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url === "/api/cities") {
+      citiesCalls += 1;
+      return Promise.resolve(citiesResponse());
+    }
+    return (fetchMock as unknown as (u: string, i?: RequestInit) => Promise<Response>)(url, init);
+  });
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -145,6 +158,42 @@ describe("ShopPage: каталог загружается", () => {
     expect(
       screen.getAllByRole("status").filter((n) => n.textContent === t.ui.catalogLoading),
     ).toHaveLength(1);
+  });
+});
+
+describe("ShopPage: список городов (Т26, ADR 0052)", () => {
+  const options = () =>
+    within(screen.getByLabelText(t.ui.cityLabel))
+      .getAllByRole("option")
+      .map((o) => o.textContent);
+
+  it("справочник недоступен (500) — форма без ошибки, пункты: код магазина и «Другой код»", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, makeShop({ city_id: "750000000" })));
+    citiesResponse = () => jsonResponse(500, { code: "internal_error" });
+    render(<ShopPage />);
+    await screen.findByLabelText(t.ui.cityLabel);
+    await vi.waitFor(() => expect(citiesCalls).toBe(1));
+    expect(options()).toEqual(["750000000", t.ui.cityOther]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("три города из справочника попадают в список", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, makeShop({ city_id: "750000000" })));
+    citiesResponse = () =>
+      jsonResponse(200, [
+        { city_id: "710000000", name: "Астана" },
+        { city_id: "750000000", name: "Алматы" },
+        { city_id: "591010000", name: "Петропавловск" },
+      ]);
+    render(<ShopPage />);
+    await screen.findByLabelText(t.ui.cityLabel);
+    await vi.waitFor(() => expect(options()).toContain("Алматы — 750000000"));
+    expect(options()).toEqual([
+      "Астана — 710000000",
+      "Алматы — 750000000",
+      "Петропавловск — 591010000",
+      t.ui.cityOther,
+    ]);
   });
 });
 

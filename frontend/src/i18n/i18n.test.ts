@@ -372,3 +372,11 @@ describe("словарь этапа 29 (Т38)", () => {
     expect(t.ui.sellerBonusHint).toContain("снижает цену на шаг за раз");
   });
 });
+
+describe("словарь этапа 32: «Проблемы» (Т30, ADR 0052)", () => {
+  it("меняются только тексты; итог записи прежний", () => {
+    expect(t.ui.colRefusal).toBe("Проблемы");
+    expect(t.ui.filterHasRefusal).toBe("Есть проблема");
+    expect(t.write.refused).toBe("Kaspi отказал в записи");
+  });
+});

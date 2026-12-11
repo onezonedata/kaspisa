@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import re
+import shutil
 import stat
 import subprocess
 from pathlib import Path
@@ -20,6 +21,8 @@ from compose_testing import (
     run,
 )
 from deploy_testing import write_stub
+
+from kaspisa.api.cities import parse_cities
 
 NAMES = ["encryption_key", "postgres_password", "db_owner_password", "db_app_password"]
 KEY_RE = re.compile(r"^[0-9]{1,3}:[A-Za-z0-9+/]{43}=$")
@@ -108,7 +111,7 @@ def test_second_run_changes_nothing(site: Site) -> None:
     """Т15: повторный запуск не меняет ни содержимое, ни mtime."""
     assert site.run().returncode == 0
     before = site.files()
-    assert len(before) == 5  # четыре секрета и settings.env
+    assert len(before) == 6  # четыре секрета, settings.env и справочник городов
     assert site.run().returncode == 0
     assert site.files() == before
 
@@ -195,6 +198,8 @@ def test_permissions(site: Site) -> None:
     for name in NAMES:
         assert _mode(site.secret(name).parent) == 0o755
         assert _mode(site.secret(name)) == 0o644
+    assert _mode(site.data / "cities") == 0o755
+    assert _mode(site.data / "cities" / "cities.txt") == 0o644
 
 
 def _stub_chmod_and_uname(site: Site, kernel: str) -> None:
@@ -318,3 +323,64 @@ def test_refused_run_does_not_create_settings(site: Site) -> None:
     site.db_exists()
     assert site.run().returncode == 1
     assert not (site.data / "settings.env").exists()
+
+
+def _cities_file(site: Site) -> Path:
+    return site.data / "cities" / "cities.txt"
+
+
+def test_first_run_creates_cities(site: Site) -> None:
+    """Т12: справочник создаётся, в нём три города; папка 755, файл 644."""
+    done = site.run()
+    assert done.returncode == 0, done.stderr
+    text = _cities_file(site).read_text(encoding="utf-8")
+    assert [(c.city_id, c.name) for c in parse_cities(text)] == [
+        ("710000000", "Астана"),
+        ("750000000", "Алматы"),
+        ("591010000", "Петропавловск"),
+    ]
+    assert _mode(site.data / "cities") == 0o755
+    assert _mode(_cities_file(site)) == 0o644
+    assert "cities.txt" in done.stdout
+
+
+def test_existing_cities_are_never_touched(site: Site) -> None:
+    """Т13: файл владельца не меняется: содержимое, mtime и режим 600."""
+    (site.data / "cities").mkdir(parents=True)
+    path = _cities_file(site)
+    path.write_text("1 — Свой город\n", encoding="utf-8")
+    path.chmod(0o600)
+    mtime = path.stat().st_mtime_ns
+    assert site.run().returncode == 0
+    assert path.read_text(encoding="utf-8") == "1 — Свой город\n"
+    assert path.stat().st_mtime_ns == mtime
+    assert _mode(path) == 0o600
+
+
+def test_existing_install_without_cities_gets_them_on_update(site: Site) -> None:
+    """Т14: старая установка без `data/cities` получает справочник."""
+    assert site.run().returncode == 0
+    shutil.rmtree(site.data / "cities")
+    site.db_exists()
+    done = site.run()
+    assert done.returncode == 0, done.stderr
+    assert len(parse_cities(_cities_file(site).read_text(encoding="utf-8"))) == 3
+
+
+def test_cities_folder_mode_is_fixed(site: Site) -> None:
+    """Т15: пустая папка с режимом 700 получает 755 и файл внутри."""
+    (site.data / "cities").mkdir(parents=True)
+    (site.data / "cities").chmod(0o700)
+    assert site.run().returncode == 0
+    assert _mode(site.data / "cities") == 0o755
+    assert _cities_file(site).is_file()
+
+
+def test_refused_run_does_not_create_cities(site: Site) -> None:
+    """Т16: отказ (база есть, секрета нет) — справочник не создаётся."""
+    assert site.run().returncode == 0
+    shutil.rmtree(site.data / "cities")
+    site.secret("encryption_key").unlink()
+    site.db_exists()
+    assert site.run().returncode == 1
+    assert not _cities_file(site).exists()

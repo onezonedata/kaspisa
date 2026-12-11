@@ -30,6 +30,9 @@ beforeEach(() => {
   fetchMock.mockImplementation((input: unknown, init?: RequestInit) => {
     const address = String(input);
     if (address.endsWith("/catalog-summary")) return Promise.resolve(summary());
+    if (address === `/api/shops/${SHOP}`) {
+      return Promise.resolve(jsonResponse(200, makeShop({ id: SHOP, city_id: "750000000" })));
+    }
     if (init?.method === "POST") return Promise.resolve(jsonResponse(500, {}));
     return Promise.resolve(jsonResponse(200, { items: [makeProduct()], total: 1 }));
   });
@@ -43,6 +46,14 @@ function renderPage(shop: Shop | null, update: (shop: Shop) => void = () => {}) 
     </ShellShopProvider>,
   );
 }
+
+describe("ProductsPage: ссылка на сайт Kaspi (Т28, ADR 0052)", () => {
+  it("город берётся из магазина страницы, а не из каркаса", async () => {
+    renderPage(null);
+    const link = await screen.findByRole("link", { name: fill(t.ui.kaspiLinkRow, { sku: "SKU-1" }) });
+    expect(link).toHaveAttribute("href", "https://kaspi.kz/shop/p/-SKU-1/?c=750000000");
+  });
+});
 
 describe("ProductsPage: фильтр из адреса (Т30)", () => {
   it("?tracked=true — первый запрос с tracked=true, в фильтре «Да»", async () => {

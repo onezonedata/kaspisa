@@ -97,9 +97,11 @@ services:
       KASPISA_DB_USER: kaspisa_app
       KASPISA_DB_PASSWORD_FILE: /run/secrets/db_app_password/db_app_password
       KASPISA_ENCRYPTION_KEY_FILE: /run/secrets/encryption_key/encryption_key
+      KASPISA_CITIES_FILE: /run/kaspisa/cities/cities.txt
     volumes:
       - ./data/secrets/encryption_key:/run/secrets/encryption_key:ro
       - ./data/secrets/db_app_password:/run/secrets/db_app_password:ro
+      - ./data/cities:/run/kaspisa/cities:ro
     depends_on:
       migrate:
         condition: service_completed_successfully

@@ -4,6 +4,7 @@ import type {
   BulkChanges,
   BulkResult,
   CatalogSummaryOut,
+  City,
   ConnectResult,
   ErrorOut,
   NotificationSettings,
@@ -168,6 +169,7 @@ export const deleteUser = (id: string) =>
 
 export const listShops =() => request<Ok<"/api/shops", "get"> & Shop[]>("GET", "/api/shops");
 export const getShop = (id: string) => request<Shop>("GET", shopPath(id));
+export const listCities = () => request<City[]>("GET", "/api/cities");
 export const addShop = (login: string, password: string) =>
   request<Shop>("POST", "/api/shops", { login, password });
 export const deleteShop = (id: string) => request<void>("DELETE", shopPath(id));

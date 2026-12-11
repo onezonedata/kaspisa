@@ -4,12 +4,13 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback } from "react";
 
-import { getProduct } from "@/api/client";
+import { getProduct, getShop } from "@/api/client";
 import { fill, refusalText, t } from "@/i18n";
 import { formatDateTime } from "@/lib/format";
-import { checkNotice, checkTone, countText, lastCheckText, priceText, trackedPosition } from "@/lib/product-view";
+import { checkNotice, checkTone, countText, kaspiProductUrl, lastCheckText, priceText, trackedPosition } from "@/lib/product-view";
 import { useLoad } from "@/lib/use-load";
 import { ErrorMessage } from "./ErrorMessage";
+import { Icon } from "./icons";
 import { PendingWriteNotice } from "./PendingWriteNotice";
 import { PriceChangeList } from "./PriceChangeList";
 import { PriceRead } from "./PriceRead";
@@ -20,6 +21,10 @@ export function ProductPage() {
   const { shopId, productId } = useParams<{ shopId: string; productId: string }>();
   const load = useCallback(() => getProduct(shopId, Number(productId)), [shopId, productId]);
   const { data: product, error, loading, reload, setData } = useLoad(load);
+
+  // Город магазина — для ссылки на сайт Kaspi (ADR 0052); не загрузился — ссылки нет, ошибка не показывается.
+  const loadShop = useCallback(() => getShop(shopId), [shopId]);
+  const { data: shop } = useLoad(loadShop);
 
   const notice = product === null ? null : checkNotice(product);
   const checkTime = product === null ? null : lastCheckText(product);
@@ -35,6 +40,18 @@ export function ProductPage() {
       {product !== null ? (
         <>
           <p className="sku">{product.sku}</p>
+          {shop === null ? null : (
+            <p>
+              <a
+                className="ext-link-text"
+                href={kaspiProductUrl(product.master_sku, shop.city_id ?? null)}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <Icon name="externalLink" /> {t.ui.kaspiLink}
+              </a>
+            </p>
+          )}
           {product.off_sale_at !== null ? (
             <p role="status">
               {fill(t.ui.productOffSale, { time: formatDateTime(product.off_sale_at) })}

@@ -627,3 +627,10 @@ def test_installer_overlay_builds_clean_mirror_tree(tmp_path: Path) -> None:
             leaks.append(path.relative_to(mirror).as_posix())
     assert not leaks, leaks
     assert (mirror / "AGENTS.md").read_bytes() == (REPO / "public-root" / "AGENTS.md").read_bytes()
+
+
+def test_t76_deploy_md_describes_cities() -> None:
+    text = DEPLOY_MD.read_text(encoding="utf-8")
+    assert "data/cities/cities.txt" in text
+    assert "docker compose -f docker-compose.prod.yml restart api" in text
+    assert ".git/info/exclude" in text

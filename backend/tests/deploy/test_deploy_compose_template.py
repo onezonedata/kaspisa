@@ -129,6 +129,20 @@ def test_t5_each_service_sees_only_its_secrets(services: Any) -> None:
     assert whole_data == ["setup"]
 
 
+def test_t19_cities_folder_is_mounted_only_into_api(services: Any) -> None:
+    """Т19: справочник городов — папка `./data/cities` только в `api` (и весь `./data` в setup)."""
+    assert ("./data/cities", "/run/kaspisa/cities", "ro") in _mounts(services["api"])
+    assert services["api"]["environment"]["KASPISA_CITIES_FILE"] == (
+        "/run/kaspisa/cities/cities.txt"
+    )
+    others = [
+        name
+        for name, s in services.items()
+        if name not in ("api", "setup") and any(m[0] == "./data/cities" for m in _mounts(s))
+    ]
+    assert others == []
+
+
 def test_t5_file_variables_point_into_mounted_secrets(services: Any) -> None:
     for name, service in services.items():
         mounted = {target for _, target, _ in _mounts(service)}

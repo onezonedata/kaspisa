@@ -1,6 +1,7 @@
 // Показ полей товара: цены и позиция видны у любого товара, где значения есть (ADR 0033).
 import type { Product } from "@/api/types";
 import { codeText, fill, skipReasonText, t } from "@/i18n";
+import { DEFAULT_CITY_ID } from "./cities";
 import { formatDateTime, formatPrice } from "./format";
 
 const DASH = "—";
@@ -93,6 +94,13 @@ export function lastCheckText(product: Product): string | null {
   const skipped = product.tracked && product.skip_reason !== null;
   const at = skipped ? (product.skipped_at ?? product.last_checked_at) : product.last_checked_at;
   return at === null ? null : fill(t.ui.lastCheck, { time: formatDateTime(at) });
+}
+
+/**
+ * Адрес товара на сайте Kaspi. Город — город сверки магазина; не задан — Астана, как у бота (ADR 0032, ADR 0052).
+ */
+export function kaspiProductUrl(masterSku: string, cityId: string | null): string {
+  return `https://kaspi.kz/shop/p/-${encodeURIComponent(masterSku)}/?c=${encodeURIComponent(cityId || DEFAULT_CITY_ID)}`;
 }
 
 /** Граница цены: не задана — прочерк. */

@@ -7,6 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from importlib.metadata import version as app_version
+from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Literal, Protocol
 
 from fastapi import Depends, Request, Response
@@ -16,6 +17,7 @@ from redis.asyncio import Redis
 
 from kaspisa.api.catalog_state import ApiSyncLock
 from kaspisa.api.errors import ApiError
+from kaspisa.api.schemas import CityOut
 from kaspisa.db import Database, TenantId
 from kaspisa.kaspi.models import (
     CodeRequired,
@@ -84,6 +86,8 @@ class ApiSettings(BaseSettings):
     # Способ установки (ADR 0041): `compose` задаёт только compose.yml выпуска; от него зависят
     # подсказка об обновлении и показ ключа.
     install_method: Literal["script", "compose"] = "script"
+    # Файл справочника городов (ADR 0052); не задан - справочник пуст.
+    cities_file: Path | None = None
 
 
 def _disabled_release_check() -> ReleaseCheck:
@@ -129,6 +133,7 @@ class ApiDeps:
     release_check: ReleaseCheck = field(default_factory=lambda: _disabled_release_check())
     notifier: Notifier | None = None  # уведомления в Telegram (ADR 0025)
     install_method: Literal["script", "compose"] = "script"
+    cities: tuple[CityOut, ...] = ()  # справочник городов, прочитан при запуске (ADR 0052)
 
 
 @dataclass(frozen=True)

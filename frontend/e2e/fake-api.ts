@@ -3,6 +3,7 @@ import type { Page, Route } from "@playwright/test";
 
 import type {
   CatalogSummaryOut,
+  City,
   ConnectResult,
   ErrorOut,
   NotificationKind,
@@ -68,6 +69,12 @@ export class FakeApi {
   /** Окно повторного пароля открыто (сбрасывается после одного изменения). */
   passwordConfirmed = false;
   shops: Shop[] = [];
+  /** Справочник городов (GET /api/cities): три города начального справочника. */
+  cities: City[] = [
+    { city_id: "710000000", name: "Астана" },
+    { city_id: "750000000", name: "Алматы" },
+    { city_id: "591010000", name: "Петропавловск" },
+  ];
   products: Product[] = [];
   priceChanges: PriceChange[] = [];
   /** Настройки Telegram (GET /notifications/telegram); по умолчанию не настроен. */
@@ -158,6 +165,7 @@ export class FakeApi {
       return route.fulfill({ status: 204 });
     }
 
+    if (method === "GET" && path === "/cities") return json(route, 200, this.cities);
     if (method === "GET" && path === "/events") return json(route, 200, []);
     if (method === "GET" && path === "/notifications/telegram") {
       return json(route, 200, this.telegram);

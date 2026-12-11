@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect } from "react";
 
-import { getShop } from "@/api/client";
+import { getShop, listCities } from "@/api/client";
 import { t } from "@/i18n";
 import { useLoad } from "@/lib/use-load";
 import { CatalogSummary } from "./CatalogSummary";
@@ -23,6 +23,8 @@ export function ShopPage() {
   const { shopId } = useParams<{ shopId: string }>();
   const load = useCallback(() => getShop(shopId), [shopId]);
   const { data: shop, error, loading, reload, setData } = useLoad(load);
+  // Ошибка справочника не показывается: форма работает как при пустом списке.
+  const { data: cities } = useLoad(listCities);
   const { shop: menuShop, update } = useShellShop();
   const isAdmin = useIsAdmin();
   // Меню ведёт к товарам и журналу только своего (единственного) магазина.
@@ -54,7 +56,7 @@ export function ShopPage() {
             {shop.connection_state === "connected" ? <CatalogSummary shop={shop} /> : null}
             <CatalogSync shop={shop} onShop={setData} />
           </div>
-          <ShopSettingsForm shop={shop} onShop={setData} />
+          <ShopSettingsForm shop={shop} onShop={setData} cities={cities ?? []} />
           <CredentialsForm shop={shop} onShop={setData} />
           {isAdmin ? <DeleteShopButton shopId={shop.id} /> : null}
         </>

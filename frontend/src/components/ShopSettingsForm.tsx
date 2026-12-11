@@ -3,8 +3,9 @@
 import { useState, type FormEvent } from "react";
 
 import { ApiError, updateShopSettings } from "@/api/client";
-import type { BotMode, MinReached, Shop, ShopSettingsIn, Strategy } from "@/api/types";
+import type { BotMode, City, MinReached, Shop, ShopSettingsIn, Strategy } from "@/api/types";
 import { parseErrorText, t } from "@/i18n";
+import { CITY_OTHER, DEFAULT_CITY_ID, cityOptions } from "@/lib/cities";
 import { parseIntField } from "@/lib/parse";
 import { BusyButton } from "./BusyButton";
 import { ErrorMessage } from "./ErrorMessage";
@@ -28,9 +29,6 @@ const MIN_REACHED_HINTS: Record<MinReached, string> = {
   min_price: t.ui.minReachedMinPriceHint,
   recommended: t.ui.minReachedRecommendedHint,
 };
-
-/** Астана: подставляется, пока у магазина город не задан (ADR 0014, ADR 0032). */
-const DEFAULT_CITY_ID = "710000000";
 
 function toInput(shop: Shop): ShopFormInput {
   return {
@@ -75,8 +73,18 @@ export function shopPatch(
   return { patch, errors };
 }
 
-export function ShopSettingsForm({ shop, onShop }: { shop: Shop; onShop: (shop: Shop) => void }) {
+export function ShopSettingsForm({
+  shop,
+  onShop,
+  cities = [],
+}: {
+  shop: Shop;
+  onShop: (shop: Shop) => void;
+  cities?: City[];
+}) {
   const [input, setInput] = useState(() => toInput(shop));
+  // «Другой код»: под списком показано поле для ручного ввода кода.
+  const [manual, setManual] = useState(false);
   const [errors, setErrors] = useState<ShopFormErrors>({});
   const [error, setError] = useState<ApiError | null>(null);
   const [saved, setSaved] = useState(false);
@@ -88,6 +96,7 @@ export function ShopSettingsForm({ shop, onShop }: { shop: Shop; onShop: (shop: 
   if (seen !== shop) {
     setSeen(shop);
     setInput(toInput(shop));
+    setManual(false);
     setErrors({});
   }
 
@@ -174,9 +183,32 @@ export function ShopSettingsForm({ shop, onShop }: { shop: Shop; onShop: (shop: 
       </fieldset>
       <label>
         {t.ui.cityLabel}
-        <input value={input.cityId} onChange={(e) => set("cityId", e.target.value)} />
+        <select
+          value={manual ? CITY_OTHER : input.cityId.trim()}
+          onChange={(e) => {
+            if (e.target.value === CITY_OTHER) setManual(true);
+            else {
+              setManual(false);
+              set("cityId", e.target.value);
+            }
+          }}
+        >
+          {cityOptions(cities, shop.city_id ?? DEFAULT_CITY_ID).map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
       </label>
-      <small>{t.ui.cityHint}</small>
+      {manual ? (
+        <>
+          <label>
+            {t.ui.cityCodeLabel}
+            <input value={input.cityId} onChange={(e) => set("cityId", e.target.value)} />
+          </label>
+          <small>{t.ui.cityHint}</small>
+        </>
+      ) : null}
       {shop.city_id === null && input.cityId.trim() === DEFAULT_CITY_ID ? (
         <small>{t.ui.cityDefaulted}</small>
       ) : null}

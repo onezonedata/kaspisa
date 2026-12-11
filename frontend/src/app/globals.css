@@ -689,19 +689,47 @@ table.data-table {
   text-align: right;
 }
 
-.table-scroll td.sku {
+/* «Товар»: название (ссылка) и под ним артикул; название переносится, строки переменной высоты.
+   Без постоянной ширины таблица сжимает столбец до минимума (как было с .text-cell). */
+.table-scroll td.product-cell {
+  width: 32ch;
+  min-width: 32ch;
+  max-width: 32ch;
+  font-size: var(--fs-sm);
+  white-space: normal;
+}
+
+.product-cell .product-title {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+}
+
+/* Ссылка на сайт Kaspi: значок без текста; заглушка до загрузки магазина занимает то же место. */
+.ext-link {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
   color: var(--text-muted);
-  font-family: var(--font-mono);
 }
 
-.table-scroll td.title-cell {
-  max-width: 320px;
-  overflow: hidden;
-  font-weight: 500;
-  text-overflow: ellipsis;
+span.ext-link {
+  visibility: hidden;
 }
 
-/* Колонки с фразой («Проверка», «Отказ»): перенос внутри узкой колонки, иначе подсказка
+a.ext-link:hover {
+  color: var(--accent);
+}
+
+a.ext-link-text {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* Колонки с фразой («Проверка», «Проблемы»): перенос внутри узкой колонки, иначе подсказка
    у товара без границ растягивает таблицу на тысячу пикселей. */
 .table-scroll td.text-cell {
   /* Без постоянной ширины таблица сжимает колонку до минимума, и строка вырастает в столбик. */
@@ -726,6 +754,95 @@ table.data-table {
 
 .table-scroll td label.check {
   display: inline-flex;
+}
+
+/* Меню «Столбцы»: панель поверх таблицы, страница не расширяется и таблица не сдвигается. */
+.columns-menu {
+  position: relative;
+  margin: 0 0 var(--space-2);
+}
+
+.columns-menu > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-h);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.columns-panel {
+  position: absolute;
+  z-index: 10;
+  top: 100%;
+  left: 0;
+  width: max-content;
+  max-width: calc(100vw - 2 * var(--space-3));
+  margin-top: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-drawer);
+}
+
+.columns-panel ul {
+  margin: 0 0 var(--space-2);
+  padding: 0;
+  list-style: none;
+}
+
+.columns-panel li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.columns-panel li label {
+  flex: 1;
+}
+
+.columns-panel li button {
+  min-height: 26px;
+  padding: 0 var(--space-2);
+}
+
+.columns-panel li button[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.columns-panel .hint {
+  margin: 0 0 var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+/* «Глаз» отслеживания: кнопка-переключатель без рамки; состояние — цветом и значком. */
+.table-scroll td button.eye-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  padding: 2px;
+  color: var(--accent);
+  background: transparent;
+  border: 0;
+}
+
+.table-scroll td button.eye-toggle[data-tone="untracked"] {
+  color: var(--text-muted);
+}
+
+.table-scroll td button.eye-toggle:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+.table-scroll td button.eye-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 /* Чекбокс строки: на телефоне цель касания 44 px (см. раздел «Телефон»). */
@@ -1048,6 +1165,11 @@ ul.shop-list a {
 
   label.hit,
   label.check,
+  .table-scroll td button.eye-toggle,
+  .columns-menu > summary,
+  .columns-panel li button,
+  .columns-panel > button,
+  .columns-panel label.check,
   .pager button {
     min-width: var(--touch);
     min-height: var(--touch);

@@ -22,7 +22,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 PROFILES = ["local", "tunnel", "public"]
-NO_PORTS = ["db", "redis", "api", "worker", "migrate", "backup"]
+NO_PORTS = ["db", "redis", "api", "worker", "migrate", "backup", "cities"]
 
 
 def _services_with(config: dict[str, Any], secret: str) -> set[str]:
@@ -107,3 +107,41 @@ def test_only_directories_are_bind_mounted_from_deploy(tmp_path: Path, profile: 
     if profile == "public":
         caddy_sources = {v["source"] for v in services["caddy"]["volumes"] if v["type"] == "bind"}
         assert any(s.endswith("/deploy/caddy") for s in caddy_sources)
+
+
+def _binds(service: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Подключения папок хоста: источник -> описание."""
+    return {v["source"]: v for v in service.get("volumes") or [] if v["type"] == "bind"}
+
+
+def _bind_to(service: dict[str, Any], suffix: str) -> dict[str, Any]:
+    found = [v for src, v in _binds(service).items() if src.endswith(suffix)]
+    assert len(found) == 1, suffix
+    return found[0]
+
+
+@pytest.mark.parametrize("profile", PROFILES)
+def test_t73_cities_service_and_api_mount(tmp_path: Path, profile: str) -> None:
+    services = compose_config(tmp_path, profile)["services"]
+    cities = services["cities"]
+    assert cities["image"] == "postgres:17"
+    assert cities["restart"] == "no"
+    assert cities["network_mode"] == "none"
+    assert "user" not in cities
+    assert set(cities["environment"]) == {"KASPISA_UID", "KASPISA_GID"}
+    data = _bind_to(cities, "/data")
+    assert data["target"] == "/data"
+    assert not data.get("read_only")
+    deploy = _bind_to(cities, "/deploy")
+    assert deploy["target"] == "/opt/kaspisa/deploy"
+    assert deploy["read_only"] is True
+    api = services["api"]
+    folder = _bind_to(api, "/data/cities")
+    assert folder["target"] == "/run/kaspisa/cities"
+    assert folder["read_only"] is True
+    assert api["environment"]["KASPISA_CITIES_FILE"] == "/run/kaspisa/cities/cities.txt"
+    assert api["depends_on"]["cities"]["condition"] == "service_completed_successfully"
+    for name, service in services.items():
+        if name in ("api", "cities"):
+            continue
+        assert not [s for s in _binds(service) if s.endswith(("/data", "/data/cities"))], name

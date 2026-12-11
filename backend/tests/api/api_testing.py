@@ -399,6 +399,7 @@ ROUTES: list[RouteSpec] = [
     RouteSpec("POST", "/api/auth/logout-all"),
     RouteSpec("POST", "/api/auth/confirm-password", {"password": SERVICE_PASSWORD}),
     RouteSpec("GET", "/api/events"),
+    RouteSpec("GET", "/api/cities"),
     RouteSpec("GET", "/api/auth/me"),
     RouteSpec("POST", "/api/auth/password-reset", {"token": "t", "new_password": "x" * 12}),
     # Магазины (часть 2). `{shop_id}` подставляется тестом.

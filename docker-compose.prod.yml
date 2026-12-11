@@ -49,13 +49,30 @@ services:
       db:
         condition: service_healthy
 
+  # Одноразовый: создаёт data/cities/cities.txt, если файла нет (deploy/cities.sh, всегда код 0).
+  # От root, чтобы вернуть владельцу папку, которую создал Docker; без сети и секретов.
+  cities:
+    image: postgres:17
+    command: ["bash", "/opt/kaspisa/deploy/cities.sh"]
+    restart: "no"
+    network_mode: none
+    environment:
+      KASPISA_UID: ${KASPISA_UID:?}
+      KASPISA_GID: ${KASPISA_GID:?}
+    volumes:
+      - ./data:/data
+      - ./deploy:/opt/kaspisa/deploy:ro
+
   api:
     <<: *backend
     command: ["sh", "docker/start-api.sh"]
     restart: unless-stopped
     stop_grace_period: 300s
     networks: [default, app, edge]
+    volumes:
+      - ./data/cities:/run/kaspisa/cities:ro
     environment:
+      KASPISA_CITIES_FILE: /run/kaspisa/cities/cities.txt
       KASPISA_MODE: ${COMPOSE_PROFILES:?}
       KASPISA_EDGE_SUBNET: ${KASPISA_EDGE_SUBNET:-172.29.247.0/29}
       KASPISA_DATABASE_URL: postgresql+asyncpg://kaspisa_app:${KASPISA_DB_APP_PASSWORD:?}@db:5432/kaspisa
@@ -66,6 +83,8 @@ services:
       KASPISA_UPDATE_REPO: ${KASPISA_UPDATE_REPO:-}
     depends_on:
       migrate:
+        condition: service_completed_successfully
+      cities:
         condition: service_completed_successfully
       redis:
         condition: service_healthy

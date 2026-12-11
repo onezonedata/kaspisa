@@ -1,9 +1,10 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { BotMode, Shop } from "@/api/types";
+import type { BotMode, City, Shop } from "@/api/types";
 import { t } from "@/i18n";
+import { CITY_OTHER } from "@/lib/cities";
 import { makeShop } from "@/test/fixtures";
 import { jsonResponse, sentBody, stubFetch } from "@/test/http";
 import { ShopSettingsForm, shopPatch } from "./ShopSettingsForm";
@@ -17,11 +18,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function Harness({ initial, next }: { initial: Shop; next?: Shop }) {
+function Harness({ initial, next, cities }: { initial: Shop; next?: Shop; cities?: City[] }) {
   const [shop, setShop] = useState(initial);
   return (
     <>
-      <ShopSettingsForm shop={shop} onShop={setShop} />
+      <ShopSettingsForm shop={shop} onShop={setShop} cities={cities} />
       {next ? <button onClick={() => setShop(next)}>родитель</button> : null}
     </>
   );
@@ -30,7 +31,19 @@ function Harness({ initial, next }: { initial: Shop; next?: Shop }) {
 const save = () => screen.getByRole("button", { name: t.ui.save });
 const change = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
-const pickMode = (mode: BotMode) => fireEvent.click(screen.getByLabelText(t.botMode[mode]));
+/** Город вводится вручную: «Другой код», затем поле кода (Т27). */
+const typeCity = (value: string) => {
+  fireEvent.change(screen.getByLabelText(t.ui.cityLabel), { target: { value: CITY_OTHER } });
+  change(t.ui.cityCodeLabel, value);
+};
+const THREE: City[] = [
+  { city_id: "710000000", name: "Астана" },
+  { city_id: "750000000", name: "Алматы" },
+  { city_id: "591010000", name: "Петропавловск" },
+];
+const optionLabels = () =>
+  within(screen.getByLabelText(t.ui.cityLabel)).getAllByRole("option").map((o) => o.textContent);
+const pickMode =(mode: BotMode) => fireEvent.click(screen.getByLabelText(t.botMode[mode]));
 
 describe("ShopSettingsForm: режим бота (Т27)", () => {
   it("три режима видны, отмечен текущий", () => {
@@ -151,7 +164,7 @@ describe("ShopSettingsForm: частичный PATCH (Т25)", () => {
   it("очищенный город — city_id null", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, makeShop()));
     render(<Harness initial={makeShop({ city_id: "750000000" })} />);
-    change(t.ui.cityLabel, "  ");
+    typeCity("  ");
     fireEvent.click(save());
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(sentBody(fetchMock)).toEqual({ city_id: null });
@@ -324,7 +337,7 @@ describe("ShopSettingsForm: ошибки (Т26)", () => {
       jsonResponse(422, { code: "validation_error", fields: ["body.city_id"] }),
     );
     render(<Harness initial={makeShop()} />);
-    change(t.ui.cityLabel, "");
+    typeCity("");
     pickMode("dry_run");
     fireEvent.click(save());
     expect(await screen.findByText(t.ui.cityRequired)).toBeInTheDocument();
@@ -337,7 +350,7 @@ describe("ShopSettingsForm: ошибки (Т26)", () => {
       jsonResponse(422, { code: "validation_error", fields: ["body.city_id", "body.step"] }),
     );
     render(<Harness initial={makeShop()} />);
-    change(t.ui.cityLabel, "");
+    typeCity("");
     pickMode("dry_run");
     fireEvent.click(save());
     expect(await screen.findByText(t.ui.cityRequired)).toBeInTheDocument();
@@ -359,7 +372,7 @@ describe("ShopSettingsForm: ошибки (Т26)", () => {
 
   it("код города не из цифр — текст, запроса нет", () => {
     render(<Harness initial={makeShop()} />);
-    change(t.ui.cityLabel, "Алматы");
+    typeCity("Алматы");
     fireEvent.click(save());
     expect(screen.getByText(t.ui.cityInvalid)).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
@@ -386,7 +399,7 @@ describe("ShopSettingsForm: переинициализация (Т48, шаг м�
       jsonResponse(422, { code: "validation_error", fields: ["body.city_id", "body.step"] }),
     );
     render(<Harness initial={makeShop()} />);
-    change(t.ui.cityLabel, "");
+    typeCity("");
     pickMode("dry_run");
     fireEvent.click(save());
     await screen.findByText(t.ui.cityRequired);
@@ -416,7 +429,7 @@ describe("ShopSettingsForm: переинициализация (Т48, шаг м�
       }),
     );
     render(<Harness initial={makeShop()} />);
-    change(t.ui.cityLabel, "");
+    typeCity("");
     pickMode("dry_run");
     fireEvent.click(save());
     await screen.findByText(t.ui.cityRequired);
@@ -462,7 +475,7 @@ describe("ShopSettingsForm: город по умолчанию (Н10, ADR 0014)"
 
   it("стёртое поле — пометки нет, «Сохранить» заблокирована, запросов нет", () => {
     render(<Harness initial={makeShop()} />);
-    change(t.ui.cityLabel, "  ");
+    typeCity("  ");
     expect(screen.queryByText(t.ui.cityDefaulted)).toBeNull();
     expect(save()).toBeDisabled();
     expect(fetchMock).not.toHaveBeenCalled();
@@ -471,7 +484,7 @@ describe("ShopSettingsForm: город по умолчанию (Н10, ADR 0014)"
   it("свой код города — пометки нет, уходит без пробелов", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, makeShop({ city_id: "123" })));
     render(<Harness initial={makeShop()} />);
-    change(t.ui.cityLabel, " 123 ");
+    typeCity(" 123 ");
     expect(screen.queryByText(t.ui.cityDefaulted)).toBeNull();
     fireEvent.click(save());
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
@@ -490,5 +503,93 @@ describe("ShopSettingsForm: город по умолчанию (Н10, ADR 0014)"
     expect(screen.getByLabelText(t.ui.cityLabel)).toHaveValue("710000000");
     expect(screen.getByText(t.ui.cityDefaulted)).toBeInTheDocument();
     expect(save()).toBeEnabled();
+  });
+});
+
+describe("ShopSettingsForm: список городов (П1, ADR 0052)", () => {
+  const select = () => screen.getByLabelText(t.ui.cityLabel);
+
+  it("Т22: три города и «Другой код», выбран текущий; выбор города уходит в PATCH", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, makeShop({ city_id: "710000000" })));
+    render(<Harness initial={makeShop({ city_id: "750000000" })} cities={THREE} />);
+    expect(optionLabels()).toEqual([
+      "Астана — 710000000",
+      "Алматы — 750000000",
+      "Петропавловск — 591010000",
+      t.ui.cityOther,
+    ]);
+    expect(select()).toHaveValue("750000000");
+    fireEvent.change(select(), { target: { value: "710000000" } });
+    fireEvent.click(save());
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(sentBody(fetchMock)).toEqual({ city_id: "710000000" });
+  });
+
+  it("Т23: «Другой код» показывает поле с текущим кодом; ввод уходит в PATCH", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, makeShop({ city_id: "591010001" })));
+    render(<Harness initial={makeShop({ city_id: "750000000" })} cities={THREE} />);
+    expect(screen.queryByLabelText(t.ui.cityCodeLabel)).toBeNull();
+    fireEvent.change(select(), { target: { value: CITY_OTHER } });
+    expect(screen.getByLabelText(t.ui.cityCodeLabel)).toHaveValue("750000000");
+    change(t.ui.cityCodeLabel, "591010001");
+    fireEvent.click(save());
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(sentBody(fetchMock)).toEqual({ city_id: "591010001" });
+  });
+
+  it("Т23: набираемый код не становится пунктом списка", () => {
+    render(<Harness initial={makeShop({ city_id: "750000000" })} cities={THREE} />);
+    fireEvent.change(select(), { target: { value: CITY_OTHER } });
+    change(t.ui.cityCodeLabel, "5910");
+    expect(optionLabels()).not.toContain("5910");
+    expect(optionLabels()).toEqual([
+      "Астана — 710000000",
+      "Алматы — 750000000",
+      "Петропавловск — 591010000",
+      t.ui.cityOther,
+    ]);
+    expect(select()).toHaveValue(CITY_OTHER);
+  });
+
+  it("Т23: код не из цифр — текст ошибки, запроса нет", () => {
+    render(<Harness initial={makeShop({ city_id: "750000000" })} cities={THREE} />);
+    fireEvent.change(select(), { target: { value: CITY_OTHER } });
+    change(t.ui.cityCodeLabel, "abc");
+    fireEvent.click(save());
+    expect(screen.getByText(t.ui.cityInvalid)).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("Т24: код вне справочника — отдельный выбранный пункт, «Сохранить» заблокирована", () => {
+    render(<Harness initial={makeShop({ city_id: "123" })} cities={THREE} />);
+    expect(optionLabels()).toContain("123");
+    expect(select()).toHaveValue("123");
+    expect(save()).toBeDisabled();
+  });
+
+  it("Т25: справочник пуст — текущий код и «Другой код»", () => {
+    render(<Harness initial={makeShop({ city_id: "750000000" })} cities={[]} />);
+    expect(optionLabels()).toEqual(["750000000", t.ui.cityOther]);
+  });
+
+  it("Т25: города нет — выбран 710000000 и видна пометка", () => {
+    render(<Harness initial={makeShop({ city_id: null })} cities={[]} />);
+    expect(select()).toHaveValue("710000000");
+    expect(screen.getByText(t.ui.cityDefaulted)).toBeInTheDocument();
+  });
+
+  it("новый объект магазина закрывает ручной ввод", () => {
+    render(
+      <Harness
+        initial={makeShop({ city_id: "750000000" })}
+        next={makeShop({ city_id: "710000000" })}
+        cities={THREE}
+      />,
+    );
+    fireEvent.change(select(), { target: { value: CITY_OTHER } });
+    expect(screen.getByLabelText(t.ui.cityCodeLabel)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "родитель" }));
+    expect(screen.queryByLabelText(t.ui.cityCodeLabel)).toBeNull();
+    expect(select()).toHaveValue("710000000");
   });
 });

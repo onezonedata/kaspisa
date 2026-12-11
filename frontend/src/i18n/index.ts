@@ -131,6 +131,8 @@ export interface UiMessages {
   settingsTitle: string;
   strategyLabel: string;
   cityLabel: string;
+  cityOther: string;
+  cityCodeLabel: string;
   cityHint: string;
   cityDefaulted: string;
   cityInvalid: string;
@@ -224,8 +226,13 @@ export interface UiMessages {
   no: string;
   colSelect: string;
   colTrack: string;
-  colSku: string;
-  colTitle: string;
+  columnsMenu: string;
+  columnUp: string;
+  columnDown: string;
+  columnsReset: string;
+  columnsPinnedHint: string;
+  kaspiLink: string;
+  kaspiLinkRow: string;
   colMin: string;
   colMax: string;
   colStep: string;

@@ -1,18 +1,36 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useLayoutEffect, useState, type FormEvent } from "react";
+import { useCallback, useLayoutEffect, useState, type FormEvent, type ReactNode } from "react";
 
 import { listProducts, updateProduct, type ApiError } from "@/api/client";
+import type { Product } from "@/api/types";
 import { fill, refusalText, t } from "@/i18n";
-import { boundPrice, checkNotice, checkTone, compactCheckNotice, countText, lastCheckText, priceText, trackedPosition } from "@/lib/product-view";
+import {
+  COLUMNS_KEY,
+  DEFAULT_PREFS,
+  parseColumnPrefs,
+  visibleColumns,
+  type ColumnKey,
+  type ColumnPrefs,
+} from "@/lib/columns";
+import { readPref, removePref, writePref } from "@/lib/prefs";
+import { boundPrice, checkNotice, checkTone, compactCheckNotice, countText, kaspiProductUrl, lastCheckText, priceText, trackedPosition } from "@/lib/product-view";
 import { useLoad } from "@/lib/use-load";
 import { BulkBar } from "./BulkBar";
+import { ColumnsMenu } from "./ColumnsMenu";
 import { ErrorMessage } from "./ErrorMessage";
+import { Icon } from "./icons";
 import { PriceRead } from "./PriceRead";
 import { RefreshButton } from "./RefreshButton";
 
 const LIMIT = 50;
+
+interface ColumnDef {
+  header: ReactNode;
+  className?: string;
+  cell: (p: Product) => ReactNode;
+}
 
 type Tri = "" | "true" | "false";
 interface Filters {
@@ -50,9 +68,15 @@ export function ProductsTable({
   shopId,
   initialTracked = "",
   reloadKey = 0,
+  cityId,
 }: {
   shopId: string;
   initialTracked?: Tri;
+  /**
+   * Город сверки магазина для ссылки на сайт Kaspi: `null` — города нет (ссылка в Астану),
+   * `undefined` — магазин ещё не загружен, ссылки нет (ADR 0052).
+   */
+  cityId?: string | null;
   /** Новый номер перечитывает список с текущим фильтром и страницей (после загрузки каталога). */
   reloadKey?: number;
 }) {
@@ -64,6 +88,9 @@ export function ProductsTable({
   const [rowBusy, setRowBusy] = useState<Set<number>>(new Set());
   const [actionError, setActionError] = useState<ApiError | null>(null);
   const [bulkMessage, setBulkMessage] = useState<string | null>(null);
+  // Порядок и видимость столбцов — в браузере, одна настройка на все магазины (ADR 0052). Таблица и меню
+  // выводятся только после загрузки данных в браузере, поэтому чтение хранилища не расходится с сервером.
+  const [colPrefs, setColPrefs] = useState<ColumnPrefs>(() => parseColumnPrefs(readPref(COLUMNS_KEY)));
 
   const load = useCallback(
     () =>
@@ -143,6 +170,142 @@ export function ProductsTable({
       return next;
     });
 
+  // Описание столбцов собирается здесь: ячейкам нужны выбор, переключатель отслеживания и город.
+  const defs: Record<ColumnKey, ColumnDef> = {
+    select: {
+      header: (
+        <>
+          <span className="sr-only">{t.ui.colSelect}</span>
+          <label className="hit">
+            <input
+              type="checkbox"
+              aria-label={t.ui.selectAll}
+              checked={allSelected}
+              onChange={(e) => setSelected(e.target.checked ? new Set(items.map((p) => p.id)) : new Set())}
+            />
+          </label>
+        </>
+      ),
+      cell: (p) => (
+        <label className="hit">
+          <input
+            type="checkbox"
+            aria-label={fill(t.ui.selectRow, { sku: p.sku })}
+            checked={selected.has(p.id)}
+            onChange={(e) => toggleRow(p.id, e.target.checked)}
+          />
+        </label>
+      ),
+    },
+    product: {
+      header: t.ui.colProduct,
+      className: "product-cell",
+      cell: (p) => (
+        <>
+          <div className="product-title">
+            <Link href={`/shops/${shopId}/products/${p.id}`}>{p.title}</Link>
+            {cityId === undefined ? (
+              <span className="ext-link" aria-hidden="true">
+                <Icon name="externalLink" />
+              </span>
+            ) : (
+              <a
+                className="ext-link"
+                href={kaspiProductUrl(p.master_sku, cityId)}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={fill(t.ui.kaspiLinkRow, { sku: p.sku })}
+                title={t.ui.kaspiLink}
+              >
+                <Icon name="externalLink" />
+              </a>
+            )}
+          </div>
+          <div className="sku">{p.sku}</div>
+        </>
+      ),
+    },
+    track: {
+      header: <span className="sr-only">{t.ui.colTrack}</span>,
+      cell: (p) => (
+        <button
+          type="button"
+          role="switch"
+          className="eye-toggle"
+          aria-checked={p.tracked}
+          aria-label={fill(t.ui.trackToggle, { sku: p.sku })}
+          title={p.tracked ? t.ui.trackedOn : t.ui.trackedOff}
+          data-tone={p.tracked ? undefined : "untracked"}
+          disabled={rowBusy.has(p.id)}
+          onClick={() => void toggleTracked(p.id, p.tracked)}
+        >
+          <Icon name={p.tracked ? "eye" : "eyeOff"} />
+        </button>
+      ),
+    },
+    min: { header: t.ui.colMin, className: "num", cell: (p) => boundPrice(p.min_price) },
+    max: { header: t.ui.colMax, className: "num", cell: (p) => boundPrice(p.max_price) },
+    step: { header: t.ui.colStep, className: "num", cell: (p) => p.step },
+    price: { header: t.ui.colPrice, className: "num price", cell: (p) => priceText(p.current_price) },
+    position: { header: t.ui.colPosition, className: "num", cell: (p) => trackedPosition(p) },
+    competitors: { header: t.ui.colCompetitors, className: "num", cell: (p) => countText(p.competitors_count) },
+    firstPrice: { header: t.ui.colFirstPrice, className: "num", cell: (p) => priceText(p.first_place_price) },
+    check: {
+      header: t.ui.colCheck,
+      className: "text-cell",
+      cell: (p) => {
+        const tone = checkTone(p);
+        const notice = checkNotice(p);
+        const shortNotice = compactCheckNotice(p);
+        const last = lastCheckText(p);
+        return (
+          <>
+            {tone === null ? null : (
+              <span data-tone={tone} title={shortNotice === notice ? undefined : (notice ?? undefined)}>
+                {shortNotice}
+              </span>
+            )}
+            {last === null ? null : <small> ({last})</small>}
+          </>
+        );
+      },
+    },
+    priceRead: {
+      header: t.ui.colPriceRead,
+      cell: (p) => (
+        <PriceRead
+          shopId={shopId}
+          product={p}
+          onRead={(result) =>
+            setData(
+              (prev) =>
+                prev && {
+                  ...prev,
+                  items: prev.items.map((x) => (x.id === p.id ? { ...result, pending_write: null } : x)),
+                },
+            )
+          }
+        />
+      ),
+    },
+    problems: {
+      header: t.ui.colRefusal,
+      className: "text-cell",
+      cell: (p) =>
+        p.refusal_reason === null ? null : <span data-tone="problem">{refusalText(p.refusal_reason)}</span>,
+    },
+  };
+  const columns = visibleColumns(colPrefs);
+
+  function changeColumns(next: ColumnPrefs) {
+    setColPrefs(next);
+    writePref(COLUMNS_KEY, JSON.stringify(next));
+  }
+  function resetColumns() {
+    setColPrefs(DEFAULT_PREFS);
+    removePref(COLUMNS_KEY);
+  }
+
   return (
     <section>
       <div className="toolbar">
@@ -213,115 +376,28 @@ export function ProductsTable({
 
       {data !== null && !(total === 0 && !filtered) ? (
         <>
+          <ColumnsMenu prefs={colPrefs} onChange={changeColumns} onReset={resetColumns} />
           <div className="table-scroll">
 <table className="data-table">
             <thead>
               <tr>
-                <th>
-                  {t.ui.colSelect}
-                  <label className="hit">
-                    <input
-                      type="checkbox"
-                      aria-label={t.ui.selectAll}
-                      checked={allSelected}
-                      onChange={(e) =>
-                        setSelected(e.target.checked ? new Set(items.map((p) => p.id)) : new Set())
-                      }
-                    />
-                  </label>
-                </th>
-                <th>{t.ui.colTrack}</th>
-                <th>{t.ui.colSku}</th>
-                <th>{t.ui.colTitle}</th>
-                <th className="num">{t.ui.colMin}</th>
-                <th className="num">{t.ui.colMax}</th>
-                <th className="num">{t.ui.colStep}</th>
-                <th className="num">{t.ui.colPrice}</th>
-                <th className="num">{t.ui.colPosition}</th>
-                <th className="num">{t.ui.colCompetitors}</th>
-                <th className="num">{t.ui.colFirstPrice}</th>
-                <th>{t.ui.colCheck}</th>
-                <th>{t.ui.colPriceRead}</th>
-                <th>{t.ui.colRefusal}</th>
+                {columns.map((key) => (
+                  <th key={key} className={defs[key].className?.includes("num") ? "num" : undefined}>
+                    {defs[key].header}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody>
-              {items.map((p) => {
-                const tone = checkTone(p);
-                const notice = checkNotice(p);
-                const shortNotice = compactCheckNotice(p);
-                return (
+              {items.map((p) => (
                 <tr key={p.id} data-selected={selected.has(p.id) ? "true" : undefined}>
-                  <td>
-                    <label className="hit">
-                      <input
-                        type="checkbox"
-                        aria-label={fill(t.ui.selectRow, { sku: p.sku })}
-                        checked={selected.has(p.id)}
-                        onChange={(e) => toggleRow(p.id, e.target.checked)}
-                      />
-                    </label>
-                  </td>
-                  <td>
-                    <label className="check" data-tone={p.tracked ? undefined : "untracked"}>
-                      <input
-                        type="checkbox"
-                        role="switch"
-                        aria-label={fill(t.ui.trackToggle, { sku: p.sku })}
-                        checked={p.tracked}
-                        disabled={rowBusy.has(p.id)}
-                        onChange={() => void toggleTracked(p.id, p.tracked)}
-                      />{" "}
-                      {p.tracked ? t.ui.trackedOn : t.ui.trackedOff}
-                    </label>
-                  </td>
-                  <td className="sku">{p.sku}</td>
-                  <td className="title-cell">
-                    <Link href={`/shops/${shopId}/products/${p.id}`}>{p.title}</Link>
-                  </td>
-                  <td className="num">{boundPrice(p.min_price)}</td>
-                  <td className="num">{boundPrice(p.max_price)}</td>
-                  <td className="num">{p.step}</td>
-                  <td className="num price">{priceText(p.current_price)}</td>
-                  <td className="num">{trackedPosition(p)}</td>
-                  <td className="num">{countText(p.competitors_count)}</td>
-                  <td className="num">{priceText(p.first_place_price)}</td>
-                  <td className="text-cell">
-                    {tone === null ? null : (
-                      <span
-                        data-tone={tone}
-                        title={shortNotice === notice ? undefined : (notice ?? undefined)}
-                      >
-                        {shortNotice}
-                      </span>
-                    )}
-                    {lastCheckText(p) === null ? null : <small> ({lastCheckText(p)})</small>}
-                  </td>
-                  <td>
-                    <PriceRead
-                      shopId={shopId}
-                      product={p}
-                      onRead={(result) =>
-                        setData(
-                          (prev) =>
-                            prev && {
-                              ...prev,
-                              items: prev.items.map((x) =>
-                                x.id === p.id ? { ...result, pending_write: null } : x,
-                              ),
-                            },
-                        )
-                      }
-                    />
-                  </td>
-                  <td className="text-cell">
-                    {p.refusal_reason === null ? null : (
-                      <span data-tone="problem">{refusalText(p.refusal_reason)}</span>
-                    )}
-                  </td>
+                  {columns.map((key) => (
+                    <td key={key} className={defs[key].className}>
+                      {defs[key].cell(p)}
+                    </td>
+                  ))}
                 </tr>
-                );
-              })}
+              ))}
             </tbody>
           </table>
           </div>

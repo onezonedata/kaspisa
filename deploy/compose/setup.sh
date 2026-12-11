@@ -14,6 +14,7 @@ PGDATA_DIR=${KASPISA_PGDATA_DIR:-/pgdata}
 DATA=$PROJECT/data
 SECRETS=$DATA/secrets
 BACKUPS=$DATA/backups
+CITIES=$DATA/cities
 NAMES="encryption_key postgres_password db_owner_password db_app_password"
 KEY_RE='^[0-9]{1,3}:[A-Za-z0-9+/]{43}=$'
 HEX_RE='^[0-9a-f]{64}$'
@@ -74,6 +75,8 @@ set_perm() {
 apply_dir_perms() {
     local n d
     set_perm 700 "$DATA" "$SECRETS" "$BACKUPS"
+    # Папку справочника читает api под другим UID: нужен 755, а не 700 от umask.
+    set_perm 755 "$CITIES"
     for n in $NAMES; do
         set_perm 755 "$SECRETS/$n"
     done
@@ -153,12 +156,35 @@ EOF
     echo "setup: создан data/settings.env (запись цен выключена)"
 }
 
-mkdir -p "$DATA" "$SECRETS" "$BACKUPS"
+# create_cities: data/cities/cities.txt с начальным справочником, только если файла нет (ADR 0052).
+# Файл владельца не трогается никогда: ни содержимое, ни права, ни mtime.
+create_cities() {
+    local target=$CITIES/cities.txt tmp
+    [ -e "$target" ] && return 0
+    tmp=$CITIES/.cities.txt.tmp.$$
+    cat >"$tmp" <<'EOF'
+# Города сверки для списка в настройках магазина: одна строка — один город, «код — название».
+# Код — цифры из адреса Kaspi (?c=...). После правки выполните в папке kaspisa: docker compose restart api
+710000000 — Астана
+750000000 — Алматы
+591010000 — Петропавловск
+EOF
+    if ! ln "$tmp" "$target" 2>/dev/null && [ ! -e "$target" ]; then
+        mv -n "$tmp" "$target" 2>/dev/null || true
+    fi
+    rm -f "$tmp"
+    [ -f "$target" ] || fail "файл data/cities/cities.txt не удалось создать"
+    # umask 077 дал бы 600, и api (другой UID) не прочёл бы файл.
+    set_perm 644 "$target"
+    echo "setup: создан data/cities/cities.txt (справочник городов)"
+}
+
+mkdir -p "$DATA" "$SECRETS" "$BACKUPS" "$CITIES"
 for n in $NAMES; do mkdir -p "$SECRETS/$n"; done
 apply_dir_perms
 
 # Остатки временных файлов оборванного запуска.
-rm -f "$SECRETS"/*/.*.tmp "$SECRETS"/*/.*.tmp.* "$DATA"/.settings.env.tmp.*
+rm -f "$SECRETS"/*/.*.tmp "$SECRETS"/*/.*.tmp.* "$DATA"/.settings.env.tmp.* "$CITIES"/.cities.txt.tmp.*
 
 DB_EXISTS=0
 [ -e "$PGDATA_DIR/PG_VERSION" ] && DB_EXISTS=1
@@ -191,6 +217,7 @@ for n in $missing; do create_secret "$n"; done
 apply_dir_perms
 apply_file_perms
 create_settings
+create_cities
 
 if [ -n "$missing" ]; then
     echo "setup: созданы секреты:${missing}"

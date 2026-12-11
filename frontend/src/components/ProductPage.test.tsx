@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { fill, t } from "@/i18n";
 import { formatDateTime, formatPrice } from "@/lib/format";
-import { makePendingWrite, makePriceChange, makeProduct } from "@/test/fixtures";
+import { makePendingWrite, makePriceChange, makeProduct, makeShop } from "@/test/fixtures";
 import { jsonResponse, stubFetch } from "@/test/http";
 import { ProductPage } from "./ProductPage";
 
@@ -20,14 +20,18 @@ afterEach(() => vi.unstubAllGlobals());
 
 // Журнал товара грузится параллельно с товаром: ответ выбирается по адресу, а не по порядку вызовов.
 const isJournal = (url: unknown) => String(url).includes("/price-changes");
-const productCalls = () => fetchMock.mock.calls.filter((c) => !isJournal(c[0]));
+// Магазин грузится ради города ссылки на сайт Kaspi (ADR 0052): его запрос не считается запросом товара.
+const isShop = (url: unknown) => String(url) === `/api/shops/${P.shop_id}`;
+const productCalls = () => fetchMock.mock.calls.filter((c) => !isJournal(c[0]) && !isShop(c[0]));
 function serve(...products: ReturnType<typeof makeProduct>[]) {
   let i = 0;
   fetchMock.mockImplementation((url: unknown) =>
     Promise.resolve(
-      isJournal(url)
-        ? jsonResponse(200, { items: [makePriceChange({ product_id: P.id })] })
-        : jsonResponse(200, products[Math.min(i++, products.length - 1)]),
+      isShop(url)
+        ? jsonResponse(200, makeShop({ id: P.shop_id, city_id: "710000000" }))
+        : isJournal(url)
+          ? jsonResponse(200, { items: [makePriceChange({ product_id: P.id })] })
+          : jsonResponse(200, products[Math.min(i++, products.length - 1)]),
     ),
   );
 }
@@ -275,5 +279,44 @@ describe("ProductPage (Т35, Т38)", () => {
     const journal = fetchMock.mock.calls.find((c) => isJournal(c[0]));
     expect(String(journal?.[0])).toContain(`product_id=${P.id}`);
     expect(screen.queryByRole("link", { name: P.title })).toBeNull();
+  });
+});
+
+describe("ProductPage: ссылка на сайт Kaspi (Т29, ADR 0052)", () => {
+  function serveShop(shop: () => Response) {
+    fetchMock.mockImplementation((url: unknown) =>
+      Promise.resolve(
+        isShop(url)
+          ? shop()
+          : isJournal(url)
+            ? jsonResponse(200, { items: [] })
+            : jsonResponse(200, makeProduct({ master_sku: "108382478" })),
+      ),
+    );
+  }
+
+  it("город магазина 750000000 — ссылка с ?c=750000000, в новой вкладке", async () => {
+    serveShop(() => jsonResponse(200, makeShop({ id: P.shop_id, city_id: "750000000" })));
+    render(<ProductPage />);
+    const link = await screen.findByRole("link", { name: t.ui.kaspiLink });
+    expect(link).toHaveAttribute("href", "https://kaspi.kz/shop/p/-108382478/?c=750000000");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    expect(link).toHaveTextContent("Посмотреть товар на сайте");
+  });
+
+  it("у магазина нет города — ссылка с ?c=710000000", async () => {
+    serveShop(() => jsonResponse(200, makeShop({ id: P.shop_id, city_id: null })));
+    render(<ProductPage />);
+    const link = await screen.findByRole("link", { name: t.ui.kaspiLink });
+    expect(link).toHaveAttribute("href", "https://kaspi.kz/shop/p/-108382478/?c=710000000");
+  });
+
+  it("запрос магазина упал — ссылки нет, карточка работает", async () => {
+    serveShop(() => jsonResponse(500, {}));
+    render(<ProductPage />);
+    await screen.findByRole("heading", { name: P.title });
+    await waitFor(() => expect(fetchMock.mock.calls.some((c) => isShop(c[0]))).toBe(true));
+    expect(screen.queryByRole("link", { name: t.ui.kaspiLink })).toBeNull();
   });
 });

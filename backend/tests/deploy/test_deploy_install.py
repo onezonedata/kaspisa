@@ -855,3 +855,20 @@ def test_install_warns_on_foreign_registry_prefix(tmp_path: Path) -> None:
     done = run_script(root, ["install.sh", "tunnel"], {"DOCKER_IMAGES": "sha256:stub"})
     assert done.returncode == 0, done.stderr
     assert "предупреждение" in done.stderr and GHCR in done.stderr
+
+
+def test_t75_cities_file_keeps_git_status_clean(tmp_path: Path) -> None:
+    """Т75: `data/` в `.gitignore`: `update.sh` смотрит и неотслеживаемые файлы."""
+    root = make_project(tmp_path)
+    (root / "data" / "cities").mkdir(parents=True)
+    (root / "data" / "cities" / "cities.txt").write_text("1 — Город\n", encoding="utf-8")
+    assert GIT is not None
+    done = subprocess.run(  # noqa: S603
+        [GIT, "status", "--porcelain"],
+        cwd=root,
+        env=_clean_env(tmp_path),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert done.stdout.strip() == ""

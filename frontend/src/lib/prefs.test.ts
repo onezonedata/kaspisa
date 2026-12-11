@@ -9,6 +9,7 @@ import {
   currentTheme,
   isSidebarCollapsed,
   readPref,
+  removePref,
   writePref,
 } from "./prefs";
 
@@ -137,5 +138,20 @@ describe("тема и меню (Т4)", () => {
     });
     expect(() => applySidebar(true)).not.toThrow();
     expect(root().dataset.sidebar).toBe("collapsed");
+  });
+});
+
+describe("removePref (Т37, ADR 0052)", () => {
+  it("удаляет ключ", () => {
+    localStorage.setItem("kaspisa.columns", "{}");
+    expect(removePref("kaspisa.columns")).toBe(true);
+    expect(localStorage.getItem("kaspisa.columns")).toBeNull();
+  });
+
+  it("при ошибке хранилища возвращает false без исключения", () => {
+    vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+      throw new Error("denied");
+    });
+    expect(removePref("kaspisa.columns")).toBe(false);
   });
 });

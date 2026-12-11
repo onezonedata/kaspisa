@@ -8,6 +8,7 @@ import {
   checkTone,
   compactCheckNotice,
   countText,
+  kaspiProductUrl,
   lastCheckText,
   placeText,
   priceText,
@@ -316,4 +317,16 @@ describe("checkNotice: причины правила бонусов (Т38)", () 
       expect(notice).not.toContain(code);
     },
   );
+});
+
+describe("kaspiProductUrl (Т20, ADR 0052)", () => {
+  it.each([
+    ["108382478", "710000000", "https://kaspi.kz/shop/p/-108382478/?c=710000000"],
+    ["108382478", "750000000", "https://kaspi.kz/shop/p/-108382478/?c=750000000"],
+    ["108382478", null, "https://kaspi.kz/shop/p/-108382478/?c=710000000"],
+    ["108382478", "", "https://kaspi.kz/shop/p/-108382478/?c=710000000"],
+    ["a/b", "1", "https://kaspi.kz/shop/p/-a%2Fb/?c=1"],
+  ])("%s, город %j", (sku, city, url) => {
+    expect(kaspiProductUrl(sku, city)).toBe(url);
+  });
 });

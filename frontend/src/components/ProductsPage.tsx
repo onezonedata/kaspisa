@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { useCallback, useState } from "react";
 
-import { getCatalogSummary } from "@/api/client";
+import { getCatalogSummary, getShop } from "@/api/client";
 import type { Shop } from "@/api/types";
 import { fill, t } from "@/i18n";
 import { useLoad } from "@/lib/use-load";
@@ -34,6 +34,12 @@ export function ProductsPage() {
     [shopId, syncVersion],
   );
   const { data: summary } = useLoad(loadSummary);
+
+  // Город магазина нужен ссылкам на сайт Kaspi (ADR 0052). Магазин каркаса не подходит: при двух
+  // магазинах он null. Не загрузился — undefined, ссылок нет, ошибка не показывается.
+  const loadShop = useCallback(() => getShop(shopId), [shopId]);
+  const { data: cityShop } = useLoad(loadShop);
+  const cityId = cityShop === null ? undefined : (cityShop.city_id ?? null);
   const counter =
     summary === null
       ? null
@@ -54,7 +60,12 @@ export function ProductsPage() {
       <nav>
         <Link href={`/shops/${shopId}`}>{t.ui.toShop}</Link>
       </nav>
-      <ProductsTable shopId={shopId} initialTracked={initialTracked} reloadKey={syncVersion} />
+      <ProductsTable
+        shopId={shopId}
+        initialTracked={initialTracked}
+        reloadKey={syncVersion}
+        cityId={cityId}
+      />
     </main>
   );
 }

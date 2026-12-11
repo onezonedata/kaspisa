@@ -109,20 +109,20 @@ test("вход, магазин, товар, журнал, выход", async ({ 
   // Товары: отслеживаемый SKU-3 наверху с причиной; включить отслеживание у SKU-1.
   await page.getByRole("link", { name: t.ui.productsLink, exact: true }).click();
   await expect(page).toHaveURL(/\/products$/);
-  const skuColumn = () => page.getByRole("row").locator("td:nth-child(3)");
+  const skuColumn = () => page.locator("td.product-cell .sku");
   await expect(skuColumn()).toHaveText(["SKU-3", "SKU-1", "SKU-2"]);
   const first = page.getByRole("row").nth(1);
   await expect(first).toContainText("SKU-3");
-  await expect(first).toContainText(t.ui.trackedOn);
+  await expect(first.getByRole("switch")).toHaveAttribute("aria-checked", "true");
   await expect(first).toContainText(t.reason.out_of_bounds);
   await expect(first).toContainText(checkedText);
   const track = page.getByRole("switch", { name: fill(t.ui.trackToggle, { sku: "SKU-1" }) });
   const row1 = page.getByRole("row").filter({ hasText: "SKU-1" });
-  await expect(row1).toContainText(t.ui.trackedOff);
+  await expect(track).toHaveAttribute("aria-checked", "false");
   // Выключатель управляется ответом сервера, поэтому click, а не check.
   await track.click();
-  await expect(track).toBeChecked();
-  await expect(row1).toContainText(t.ui.trackedOn);
+  await expect(track).toHaveAttribute("aria-checked", "true");
+  await expect(track).toHaveAttribute("title", t.ui.trackedOn);
   await expect(row1).toContainText(t.ui.noBoundsShort);
   await expect(page.getByText(t.ui.orderHint)).toBeVisible();
   await page.getByRole("button", { name: t.ui.refresh }).click();
@@ -153,7 +153,7 @@ test("вход, магазин, товар, журнал, выход", async ({ 
   await expect(page.getByRole("link", { name: fill(t.ui.trackedCount, { n: 2 }) })).toBeVisible();
   // Настройки: настройки «если не хватает минимальной цены» нет, список только у стратегии.
   await expect(page.getByText("Если конкуренты ниже минимальной цены")).toHaveCount(0);
-  await expect(page.locator("form:visible select")).toHaveCount(1);
+  await expect(page.locator("form:visible select")).toHaveCount(2); // стратегия и город сверки
   await page.getByLabel(t.botMode.dry_run).check();
   await page.getByRole("button", { name: t.ui.save, exact: true }).click();
   await expect(page.getByText(t.ui.saved)).toBeVisible();

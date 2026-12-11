@@ -362,6 +362,15 @@ class PriceChangePage(BaseModel):
     offset: int
 
 
+class CityOut(BaseModel):
+    """Город справочника сверки (ADR 0052)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    city_id: str
+    name: str
+
+
 class VersionOut(BaseModel):
     current: str
     latest: str | None
