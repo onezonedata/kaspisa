@@ -21,6 +21,24 @@ describe("PendingWriteNotice (Т37)", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("М1: квитанция и пауза сказаны понятно — без «квитанции», срок как крайний", () => {
+    const { container } = render(<PendingWriteNotice pending={makePendingWrite()} />);
+    const text = container.textContent ?? "";
+    expect(text).toContain("Kaspi принял цену, ждём, когда применит");
+    expect(text).toContain("новую цену бот отправит, когда Kaspi применит эту, но не позже");
+    expect(text).not.toContain("квитанц");
+    expect(text).not.toContain("не отправит до");
+  });
+
+  it("М1: неизвестный исход — бот проверяет, применилась ли цена", () => {
+    const { container } = render(
+      <PendingWriteNotice pending={makePendingWrite({ status: "unknown" })} />,
+    );
+    const text = container.textContent ?? "";
+    expect(text).toContain("Kaspi не ответил, проверяем, применилась ли цена");
+    expect(text).not.toContain("результат неизвестен");
+  });
+
   it("outside_bounds — предупреждение role=alert «вне новых границ»", () => {
     render(<PendingWriteNotice pending={makePendingWrite({ outside_bounds: true })} />);
     expect(screen.getByRole("alert")).toHaveTextContent("вне новых границ");

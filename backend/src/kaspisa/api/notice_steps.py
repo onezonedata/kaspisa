@@ -26,6 +26,7 @@ from kaspisa.api.notices import (
     JOURNAL_BATCH,
     LIVE_ONLY_KINDS,
     SALE_KINDS,
+    SALE_TOGGLE,
     SEND_DELAY,
     STATE_KINDS,
     UNDERCUT_REASONS,
@@ -466,7 +467,8 @@ async def _plan_digest(scope: TenantScope, now: datetime) -> list[_ShopPlan] | N
             continue
         plan.add(product.id, kind, mark_text(kind, _state_detail(kind, product)))
         plan.titles[product.id] = product.title
-    # События снятия, возврата и нового товара (ADR 0050): переключатель - В4, срок - сутки.
+    # События снятия, возврата, нового товара (ADR 0050) и выключения после ошибок записи
+    # (ADR 0053): переключатель задаёт `SALE_TOGGLE`, срок - сутки.
     for sale in await scope.product_notices.list_active(SALE_KINDS):
         if sale.handled:
             continue
@@ -474,11 +476,12 @@ async def _plan_digest(scope: TenantScope, now: datetime) -> list[_ShopPlan] | N
         if found is None:
             continue  # товара нет: строку удалит каскад
         sale_kind = SaleKind(sale.kind)
+        toggle = SALE_TOGGLE[sale_kind]
         sale_seen = sale.seen_at or now
         plan = plan_for(found.shop_id)
         if (
             now - sale_seen > UNSENT_EXPIRES
-            or not kind_allowed(K.PRODUCT_MISSING, choices.get(K.PRODUCT_MISSING), sale_seen)
+            or not kind_allowed(toggle, choices.get(toggle), sale_seen)
             or (found.id, sale.kind) in recent
         ):
             plan.silent.append((found.id, sale_kind))

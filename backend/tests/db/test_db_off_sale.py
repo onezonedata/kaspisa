@@ -155,4 +155,6 @@ async def test_sale_kinds_go_through_notice_repository(
         assert {r.kind for r in await notices.list_active(set(SaleKind))} == {
             SaleKind.BACK.value,
             SaleKind.NEW.value,
+            SaleKind.WRITE_ERRORS.value,
+            SaleKind.STORE_ANOMALIES.value,
         }

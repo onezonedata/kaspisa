@@ -49,7 +49,6 @@ CHECKED: dict[type, set[str]] = {
         "renew_lease",
         "defer",
         "record_login_outcome",
-        "record_write_outcome",
         "halt",
         "clear_halt",
         "lock_for_write",
@@ -122,6 +121,7 @@ CHECKED: dict[type, set[str]] = {
     },
     PriceWriteRepository: {
         "get",
+        "get_for_update",  # изоляция: test_db_worker_repos.py
         "open",
         "set_status",
         "delete",

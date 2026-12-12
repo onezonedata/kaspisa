@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 from api_testing import (
@@ -23,6 +24,7 @@ from api_testing import (
     sql_scalar,
     tenant_of,
 )
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from kaspisa.api import ApiDeps
@@ -234,3 +236,63 @@ async def test_bulk_changes_leave_unlisted_fields_untouched(
     item = (await client.get(f"/api/shops/{shop_id}/products/{product}")).json()
     assert (item["tracked"], item["step"]) == (True, 7)
     assert (item["min_price"], item["max_price"]) == (5, 9)
+
+
+async def _streak(raw: AsyncEngine, product: int) -> tuple[int, bool]:
+    async with raw.connect() as conn:
+        row = (
+            await conn.execute(
+                text("SELECT write_error_streak, tracked FROM product WHERE id = :p"),
+                {"p": product},
+            )
+        ).one()
+    return int(row[0]), bool(row[1])
+
+
+@pytest.mark.parametrize(
+    ("tracked", "body", "expected"),
+    [
+        (False, {"tracked": True}, (0, True)),  # включение владельцем обнуляет серию
+        (True, {"tracked": True}, (2, True)),  # уже отслеживался: серия прежняя
+        (False, {"min_price": 50}, (2, False)),  # правка других полей выключенного товара
+        (True, {"tracked": False}, (2, False)),  # выключение серию не трогает
+    ],
+)
+async def test_owner_enabling_zeroes_the_write_series(
+    tracked: bool,
+    body: dict[str, Any],
+    expected: tuple[int, bool],
+    deps: ApiDeps,
+    raw_engine: AsyncEngine,
+) -> None:
+    """Т60 (Н18): серию обнуляет только включение выключенного товара."""
+    client = await signed_in(deps)
+    await confirm_password(client)  # правка минимума может быть опасной (ADR 0024)
+    tenant = await tenant_of(raw_engine, "a@example.com")
+    shop_id = await seed_shop(deps, raw_engine, tenant)
+    product = await seed_product(raw_engine, tenant, shop_id, tracked=tracked, write_error_streak=2)
+    response = await client.patch(f"/api/shops/{shop_id}/products/{product}", json=body)
+    assert response.status_code == 200, response.text
+    assert await _streak(raw_engine, product) == expected
+
+
+async def test_bulk_enabling_zeroes_the_write_series_of_disabled_products_only(
+    deps: ApiDeps, raw_engine: AsyncEngine
+) -> None:
+    """Т61."""
+    client = await signed_in(deps)
+    tenant = await tenant_of(raw_engine, "a@example.com")
+    shop_id = await seed_shop(deps, raw_engine, tenant)
+    disabled = await seed_product(
+        raw_engine, tenant, shop_id, sku="A", tracked=False, write_error_streak=2
+    )
+    active = await seed_product(
+        raw_engine, tenant, shop_id, sku="B", tracked=True, write_error_streak=1
+    )
+    response = await client.patch(
+        f"/api/shops/{shop_id}/products",
+        json={"product_ids": [disabled, active], "changes": {"tracked": True}},
+    )
+    assert response.status_code == 200, response.text
+    assert await _streak(raw_engine, disabled) == (0, True)
+    assert await _streak(raw_engine, active) == (1, True)

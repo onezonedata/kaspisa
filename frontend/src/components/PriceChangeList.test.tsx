@@ -40,6 +40,28 @@ describe("PriceChangeList: причина off_sale (Т59)", () => {
   });
 });
 
+describe("PriceChangeList: причина write_errors (Т24, ADR 0053)", () => {
+  it("строка выключения из-за ошибок записи показывает текст, а не код", async () => {
+    reply([makePriceChange({ reason: "write_errors", result: "no_change", old_price: 1500, new_price: 1500 })]);
+    render(<PriceChangeList shopId={SHOP} productId={5} />);
+    expect(
+      await screen.findByText("Kaspi 3 раза подряд не применил цену — отслеживание выключено"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("write_errors")).not.toBeInTheDocument();
+  });
+});
+
+describe("PriceChangeList: причина store_anomalies (ADR 0054)", () => {
+  it("строка выключения из-за изменения складов показывает текст, а не код", async () => {
+    reply([makePriceChange({ reason: "store_anomalies", result: "no_change", old_price: 1500, new_price: 1500 })]);
+    render(<PriceChangeList shopId={SHOP} productId={5} />);
+    expect(
+      await screen.findByText("Kaspi изменил склады или остатки после изменения цены — отслеживание выключено"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("store_anomalies")).not.toBeInTheDocument();
+  });
+});
+
 describe("PriceChangeList: строка (Т39)", () => {
   it("показывает цены, причину, подробности и результат", async () => {
     reply([

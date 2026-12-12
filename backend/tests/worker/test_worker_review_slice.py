@@ -70,7 +70,7 @@ async def test_unconfirmed_write_under_exhausted_quota_follows_general_rules(
     assert p.client.methods().count("verify_price") == 10
     rows = await journal(rig, p.shop.shop_id)
     assert rows[0][3:] == ("unconfirmed", "not_confirmed")
-    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 1
+    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 0  # срок 300 с не ошибка
     assert (await shop_row(rig, p.shop.shop_id))["claimed_until"] == at(600)
 
 

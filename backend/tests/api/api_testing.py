@@ -608,6 +608,7 @@ async def seed_product(
             "first_place_price",
             "master_sku",
             "step",
+            "write_error_streak",
         }
         await sql_exec(
             engine, f"UPDATE product SET {column} = :v WHERE id = :id", v=value, id=int(found)

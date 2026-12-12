@@ -4,12 +4,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
 from redis.asyncio import Redis
+from sqlalchemy import text
 from worker_testing import (
     CITY_ID,
     NOW,
@@ -79,7 +81,7 @@ async def test_confirmation_after_first_check(
     rig: Rig, redis_client: Redis, redis_prefix: str
 ) -> None:
     p = await _sent(rig, redis_client, redis_prefix)
-    await execute(rig, "UPDATE shop SET write_error_streak=1 WHERE id=:i", i=p.shop.shop_id)
+    await execute(rig, "UPDATE product SET write_error_streak=1 WHERE id=:i", i=p.product_id)
     await _verify(p, 29)
     assert p.client.verified == []
     await _verify(p, 30)
@@ -111,7 +113,7 @@ async def test_unconfirmed_write_follows_the_schedule(
     assert await journal(rig, p.shop.shop_id) == [
         (100, 94, "undercut_first", "unconfirmed", "not_confirmed")
     ]
-    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 1
+    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 0  # срок 300 с не ошибка
     p.clock.now = at(599)
     assert (await p.write(90)).reason == "hold"
     await _verify(p, 599)
@@ -147,7 +149,7 @@ async def test_late_application_is_found_by_the_last_check_at_600(
     assert await journal(rig, p.shop.shop_id) == [
         (100, 94, "undercut_first", "applied", "late_applied")
     ]
-    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 1  # серию учли на 300 с
+    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 0  # позднее применение
     assert (await _write_row(rig, p))[:2] == ("confirmed", None)
     p.clock.now = at(601)
     assert (await p.write(90)).outcome.value == "sent"
@@ -170,26 +172,44 @@ async def test_last_check_at_600_without_application_expires_the_write(
     assert len(p.client.verified) == 11  # больше проверок нет
 
 
-async def test_late_application_with_anomalies_halts_the_shop(
+async def _store_anomaly_notices(rig: Rig, p: Prepared) -> list[tuple[Any, ...]]:
+    return await fetch(
+        rig,
+        "SELECT active, handled FROM product_notice WHERE product_id=:i "
+        "AND kind='product_store_anomalies'",
+        i=p.product_id,
+    )
+
+
+async def test_late_application_with_anomalies_untracks_the_product(
     rig: Rig, redis_client: Redis, redis_prefix: str
 ) -> None:
+    """Т47."""
     p = await _sent(rig, redis_client, redis_prefix)
     await _until_deadline(p)
     p.client.verify_results = [anomalies("S1")]
     await _verify(p, 600)
     assert len(p.client.verified) == 11
-    assert await journal(rig, p.shop.shop_id) == [
-        (100, 94, "undercut_first", "applied", "late_applied; store_anomalies:S1")
-    ]
+    assert (await journal(rig, p.shop.shop_id))[0] == (
+        100,
+        94,
+        "undercut_first",
+        "applied",
+        "late_applied; store_anomalies:S1",
+    )
     row = await shop_row(rig, p.shop.shop_id)
-    assert (row["halt"], row["write_streak"]) == ("store_anomalies", 1)
+    assert (row["halt"], row["write_streak"]) == (None, 0)
+    assert await _tracked(rig, p) is False
+    assert await _store_anomaly_notices(rig, p) == [(True, False)]
     assert (await _write_row(rig, p))[:2] == ("confirmed", None)
 
 
 async def test_row_idle_for_900_seconds_expires_without_a_check(
     rig: Rig, redis_client: Redis, redis_prefix: str
 ) -> None:
+    """Т29: простой не ошибка: серия товара и время ошибки не меняются, магазин стоит."""
     p = await _sent(rig, redis_client, redis_prefix)
+    await execute(rig, "UPDATE product SET write_error_streak=1 WHERE id=:i", i=p.product_id)
     await execute(rig, "UPDATE price_write SET next_verify_at=:n", n=at(30))
     await _verify(p, 900)  # реальный простой обработчика
     assert p.client.verified == []
@@ -197,46 +217,69 @@ async def test_row_idle_for_900_seconds_expires_without_a_check(
     assert await journal(rig, p.shop.shop_id) == [
         (100, 94, "undercut_first", "unconfirmed", "expired_unchecked")
     ]
-    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 0
+    row = await shop_row(rig, p.shop.shop_id)
+    assert (row["write_streak"], row["halt"]) == (1, None)
+    assert await _tracked(rig, p) is True
 
 
 # --- Т45 ---
 
 
-async def test_store_anomalies_halt_the_shop(
+async def test_store_anomalies_untrack_the_product(
     rig: Rig, redis_client: Redis, redis_prefix: str
 ) -> None:
+    """Т44, Т52: аномалия выключает свой товар, магазин не останавливается."""
     from kaspisa.worker.writer import WriteOutcome
 
     p = await _sent(rig, redis_client, redis_prefix)
+    await execute(rig, "UPDATE product SET current_price=100 WHERE id=:i", i=p.product_id)
     p.client.verify_results = [anomalies("S2", "S1")]
     await _verify(p, 30)
     assert await journal(rig, p.shop.shop_id) == [
-        (100, 94, "undercut_first", "applied", "store_anomalies:S1,S2")
+        (100, 94, "undercut_first", "applied", "store_anomalies:S1,S2"),
+        (100, 100, "store_anomalies", "no_change", None),
     ]
-    assert (await shop_row(rig, p.shop.shop_id))["halt"] == "store_anomalies"
-    async with p.database.system() as system:
-        await execute(
-            rig, "UPDATE shop SET claimed_by=NULL, claimed_until=NULL WHERE id=:i", i=p.shop.shop_id
-        )
-        from kaspisa.worker.constants import (
-            LEASE_SECONDS,
-            MIN_RECHECK_SECONDS,
-            UNBOUNDED_RECHECK_SECONDS,
-        )
-
-        claim = await system.claim_shop(
-            worker_id="w9",
-            now=at(1000),
-            lease_seconds=LEASE_SECONDS,
-            recheck_seconds=MIN_RECHECK_SECONDS,
-            unbounded_recheck_seconds=UNBOUNDED_RECHECK_SECONDS,
-        )
-    assert claim is None
+    row = await shop_row(rig, p.shop.shop_id)
+    assert (row["halt"], row["write_streak"]) == (None, 0)
+    assert await _tracked(rig, p) is False
+    assert await _store_anomaly_notices(rig, p) == [(True, False)]
+    assert await fetch(rig, "SELECT stock_reset_at FROM product WHERE id=:i", i=p.product_id) == [
+        (None,)
+    ]
     p.clock.now = at(1000)
     result = await p.write(90)
-    assert (result.outcome, result.reason) == (WriteOutcome.SKIPPED, "halted")
+    assert (result.outcome, result.reason) == (WriteOutcome.SKIPPED, "not_tracked")
     assert len(p.client.sent) == 1
+
+
+async def test_store_anomalies_of_three_products_do_not_halt_the_shop(
+    rig: Rig, redis_client: Redis, redis_prefix: str
+) -> None:
+    """Т52: магазин из-за аномалий не останавливается никогда."""
+    p = await prepare(rig, redis_client, redis_prefix, products=3)
+    await hold_lease(rig, p.shop, "w1", at(100_000))
+    ids = list(p.shop.product_ids)
+    for product_id in ids:
+        await execute(rig, "UPDATE product SET current_price=100 WHERE id=:i", i=product_id)
+        assert (await p.write(94, product=await _product(p, product_id))).outcome.value == "sent"
+    p.client.verify_results = [anomalies("S1") for _ in ids]
+    await _verify(p, 30)
+    assert (await shop_row(rig, p.shop.shop_id))["halt"] is None
+    for product_id in ids:
+        rows = await fetch(rig, "SELECT tracked FROM product WHERE id=:i", i=product_id)
+        assert rows == [(False,)]
+        notices = await fetch(
+            rig,
+            "SELECT count(*) FROM product_notice WHERE product_id=:i "
+            "AND kind='product_store_anomalies' AND active AND NOT handled",
+            i=product_id,
+        )
+        assert notices == [(1,)]
+
+
+async def _product(p: Prepared, product_id: int) -> Any:
+    async with p.database.tenant(p.shop.tenant_id) as scope:
+        return await scope.products.get(product_id)
 
 
 # --- Т46 ---
@@ -358,7 +401,8 @@ async def test_lost_lease_ends_the_slice_without_double_counting(
     assert "find_product" not in p.client.methods()
     reported = await fetch(rig, "SELECT count(*) FROM price_write WHERE deadline_reported")
     assert reported == [(3,)]
-    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 3
+    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 0  # срок 300 с не ошибка
+    assert await fetch(rig, "SELECT count(*) FROM product WHERE write_error_streak > 0") == [(0,)]
 
 
 async def _claim_by_second_instance(p: Prepared, at_time: datetime) -> Any:
@@ -461,41 +505,44 @@ async def test_failed_check_at_300_marks_the_deadline_and_last_check_still_runs(
     await _verify(p, 300)
     assert (await _write_row(rig, p)) == ("receipt", at(600), True)
     assert [r[4] for r in await journal(rig, p.shop.shop_id)] == ["not_confirmed"]
-    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 1
+    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 0
     p.client.verify_results = [anomalies("S1")]
     await _verify(p, 600)
     assert [r[3:] for r in await journal(rig, p.shop.shop_id)] == [
         ("applied", "late_applied; store_anomalies:S1")
     ]
     row = await shop_row(rig, p.shop.shop_id)
-    assert (row["halt"], row["write_streak"]) == ("store_anomalies", 1)
+    assert (row["halt"], row["write_streak"]) == (None, 0)
+    assert await _tracked(rig, p) is False
+    assert await _store_anomaly_notices(rig, p) == [(True, False)]
 
 
 async def test_late_first_successful_check_counts_the_missed_deadline_once(
     rig: Rig, redis_client: Redis, redis_prefix: str
 ) -> None:
-    """Т44 (д): первая успешная проверка запоздала (450 с), отметки срока не было."""
+    """Т44 (д), Т1: первая успешная проверка запоздала (450 с): серия не растёт, а обнуляется."""
     p = await _sent(rig, redis_client, redis_prefix)
+    await execute(rig, "UPDATE product SET write_error_streak=2 WHERE id=:i", i=p.product_id)
     await execute(rig, "UPDATE price_write SET next_verify_at=:n", n=at(450))
     await _verify(p, 450)
     assert await journal(rig, p.shop.shop_id) == [
         (100, 94, "undercut_first", "applied", "late_applied")
     ]
-    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 1
+    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 0
     assert (await _write_row(rig, p))[:2] == ("confirmed", None)
 
 
 async def test_unknown_write_is_not_counted_twice_in_the_series(
     rig: Rig, redis_client: Redis, redis_prefix: str
 ) -> None:
-    """Т43: исход `unknown` учтён при отправке; срок 300 с серию не удваивает."""
+    """Т6: исход `unknown` при отправке серию не растит; её растит одна итоговая ошибка."""
     from kaspisa.kaspi import PriceWriteOutcomeUnknownError
 
     p = await prepare(rig, redis_client, redis_prefix)
     p.client.errors["set_price"] = PriceWriteOutcomeUnknownError(p.sku, "timeout")
     await p.write(94)
     await hold_lease(rig, p.shop, "w1", at(100_000))
-    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 1
+    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 0
     p.client.verify_results = [not_applied() for _ in range(12)]
     for t in range(30, 601, 30):
         await _verify(p, t)
@@ -504,10 +551,10 @@ async def test_unknown_write_is_not_counted_twice_in_the_series(
     assert [r[4] for r in await journal(rig, p.shop.shop_id)] == ["not_confirmed"]
 
 
-async def test_failed_last_check_at_600_expires_and_before_it_reschedules(
+async def test_failed_last_check_at_600_is_not_an_error_and_reschedules(
     rig: Rig, redis_client: Redis, redis_prefix: str
 ) -> None:
-    """Сбой самой проверки: на 600 с запись истекает, на 599 с остаётся до 600 с."""
+    """Т37: сбой проверки на 599 с остаётся до 600 с; на 600 с - повтор через 30 с, без ошибки."""
     from kaspisa.kaspi import KaspiTransportError
 
     p = await _sent(rig, redis_client, redis_prefix)
@@ -519,39 +566,44 @@ async def test_failed_last_check_at_600_expires_and_before_it_reschedules(
     status, next_verify_at, _ = await _write_row(rig, p)
     assert (status, next_verify_at) == ("receipt", at(600))
     await _verify(p, 600)
-    assert (await _write_row(rig, p))[:2] == ("expired", None)
+    assert (await _write_row(rig, p))[:2] == ("receipt", at(630))
+    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 0
 
 
 # --- граница 300 с и серия ошибок ---
 
 
-async def test_applied_at_299_is_in_time_and_at_300_is_late_with_one_series_error(
+async def test_applied_at_299_is_in_time_and_at_300_is_late_both_zero_the_series(
     rig: Rig, redis_client: Redis, redis_prefix: str
 ) -> None:
-    """Т44: `applied` до 300 с обнуляет серию; с 300 с - `late_applied` и одна ошибка серии."""
-    for seconds, error, streak in ((299, None, 0), (300, "late_applied", 2)):
+    """Т1: `applied` и до 300 с, и с 300 с обнуляет серию товара; пометка `late_applied` есть."""
+    for seconds, error in ((299, None), (300, "late_applied")):
         p = await _sent(rig, redis_client, f"{redis_prefix}:{seconds}")
-        await execute(rig, "UPDATE shop SET write_error_streak=1 WHERE id=:i", i=p.shop.shop_id)
+        await execute(rig, "UPDATE product SET write_error_streak=2 WHERE id=:i", i=p.product_id)
         await _verify(p, seconds)
         assert [r[3:] for r in await journal(rig, p.shop.shop_id)] == [("applied", error)]
-        assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == streak
+        assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 0
+        assert await _tracked(rig, p) is True
         await execute(rig, "DELETE FROM price_write")
         await execute(rig, "DELETE FROM price_change")
 
 
-async def test_unknown_write_applied_at_300_does_not_add_a_series_error(
-    rig: Rig, redis_client: Redis, redis_prefix: str
+@pytest.mark.parametrize("seconds", [300, 450])
+async def test_unknown_write_applied_late_zeroes_the_series(
+    seconds: int, rig: Rig, redis_client: Redis, redis_prefix: str
 ) -> None:
-    """Исход `unknown` учтён при отправке: позднее применение серию не удваивает."""
+    """Т3: неизвестный исход и позднее применение серию не растят, а обнуляют."""
     from kaspisa.kaspi import PriceWriteOutcomeUnknownError
 
     p = await prepare(rig, redis_client, redis_prefix)
+    await execute(rig, "UPDATE product SET write_error_streak=1 WHERE id=:i", i=p.product_id)
     p.client.errors["set_price"] = PriceWriteOutcomeUnknownError(p.sku, "timeout")
     await p.write(94)
     await hold_lease(rig, p.shop, "w1", at(100_000))
-    await _verify(p, 300)
+    await execute(rig, "UPDATE price_write SET next_verify_at=:n", n=at(seconds))
+    await _verify(p, seconds)
     assert [r[3:] for r in await journal(rig, p.shop.shop_id)] == [("applied", "late_applied")]
-    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 1
+    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 0
 
 
 # --- Н9: признак «ошибка учтена при отправке» (Т43, Т44 д) ---
@@ -593,14 +645,15 @@ def _counted_errors() -> list[Any]:
 
 
 @pytest.mark.parametrize("index", range(5))
-async def test_write_errors_counted_at_send_are_not_counted_again_at_300(
+async def test_write_errors_at_send_are_counted_once_by_the_final_check(
     index: int, rig: Rig, redis_client: Redis, redis_prefix: str
 ) -> None:
-    """Т43: отмена, неизвестный исход, формат, тайм-аут, статус: серия 2, а не 4."""
+    """Т6, Т7: отмена, неизвестный исход, формат, тайм-аут, статус: при отправке серия 1,
+    итоговая проверка на 600 с даёт одну ошибку (2), срок 300 с серию не меняет."""
     import asyncio
 
     p = await prepare(rig, redis_client, redis_prefix)
-    await execute(rig, "UPDATE shop SET write_error_streak=1 WHERE id=:i", i=p.shop.shop_id)
+    await execute(rig, "UPDATE product SET write_error_streak=1 WHERE id=:i", i=p.product_id)
     error = _counted_errors()[index]
     p.client.errors["set_price"] = error
     if isinstance(error, asyncio.CancelledError):
@@ -609,19 +662,21 @@ async def test_write_errors_counted_at_send_are_not_counted_again_at_300(
     else:
         await p.write(94)
     await hold_lease(rig, p.shop, "w1", at(100_000))
-    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 2
-    assert await _error_counted(rig, p) is True
+    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 1
+    assert await _error_counted(rig, p) is False
     p.client.verify_results = [not_applied() for _ in range(12)]
-    for t in range(30, 601, 30):
+    for t in range(30, 600, 30):
         await _verify(p, t)
+    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 1
+    await _verify(p, 600)
     assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 2
     assert await _error_counted(rig, p) is True
 
 
-async def test_session_expired_write_is_counted_once_at_300(
+async def test_session_expired_write_is_counted_once_by_the_final_check(
     rig: Rig, redis_client: Redis, redis_prefix: str
 ) -> None:
-    """Т43: после `SessionExpiredError` серия не растёт при отправке, на сроке - +1 один раз."""
+    """Т4: после `SessionExpiredError` серия не растёт при отправке и на 300 с; на 600 с +1."""
     from kaspisa.kaspi import SessionExpiredError
 
     p = await prepare(rig, redis_client, redis_prefix)
@@ -632,16 +687,18 @@ async def test_session_expired_write_is_counted_once_at_300(
     assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 0
     assert await _error_counted(rig, p) is False
     p.client.verify_results = [not_applied() for _ in range(12)]
-    for t in range(30, 601, 30):
+    for t in range(30, 600, 30):
         await _verify(p, t)
+    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 0
+    await _verify(p, 600)
     assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 1
     assert await _error_counted(rig, p) is True
 
 
-async def test_session_expired_write_applied_late_is_counted_once(
+async def test_session_expired_write_applied_late_zeroes_the_series(
     rig: Rig, redis_client: Redis, redis_prefix: str
 ) -> None:
-    """Т44 (д): запись после `SessionExpiredError`, позднее применение - +1 один раз."""
+    """Т3: запись после `SessionExpiredError`, позднее применение - серия 0, ошибки нет."""
     from kaspisa.kaspi import SessionExpiredError
 
     p = await prepare(rig, redis_client, redis_prefix)
@@ -649,10 +706,11 @@ async def test_session_expired_write_applied_late_is_counted_once(
     await p.write(94)
     await hold_lease(rig, p.shop, "w1", at(100_000))
     await _reconnect(rig, p)
+    await execute(rig, "UPDATE product SET write_error_streak=2 WHERE id=:i", i=p.product_id)
     await execute(rig, "UPDATE price_write SET next_verify_at=:n", n=at(300))
     await _verify(p, 300)
-    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 1
-    assert await _error_counted(rig, p) is True
+    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 0
+    assert await _error_counted(rig, p) is False
 
 
 # --- Т89 (ADR 0034): подтверждение при выключенном боте не входит в кабинет ---
@@ -810,11 +868,12 @@ async def test_stock_check_at_300_without_anomalies(
 
 
 @pytest.mark.parametrize("case", ["a", "b", "c", "d", "e"])
-async def test_stock_check_anomalies_halt_or_untrack(
+async def test_stock_check_anomalies_untrack(
     case: str, rig: Rig, redis_client: Redis, redis_prefix: str
 ) -> None:
-    """Т20: прочие аномалии останавливают магазин, сброс остатка выключает товар."""
+    """Т45: и прочие аномалии, и сброс остатка выключают товар; магазин не останавливается."""
     p = await _sent_stock(rig, redis_client, redis_prefix, 5)
+    await execute(rig, "UPDATE product SET current_price=100 WHERE id=:i", i=p.product_id)
     await _verify(p, 30)
     verdicts = {
         "a": _verdict(applied=True, stores=("S1",)),
@@ -825,18 +884,59 @@ async def test_stock_check_anomalies_halt_or_untrack(
     }
     p.client.verify_results = [verdicts[case]]
     await _verify(p, 300)
-    halt, note, tracked = {
-        "a": ("store_anomalies", "store_anomalies:S1", True),
-        "b": ("store_anomalies", "store_anomalies:S1", True),
-        "c": (None, "stock_reset:S1", False),
-        "d": (None, "stock_reset:S1", False),
-        "e": ("store_anomalies", "store_anomalies:S2; stock_reset:S1", False),
+    note, mark = {
+        "a": ("store_anomalies:S1", True),
+        "b": ("store_anomalies:S1", True),
+        "c": ("stock_reset:S1", False),
+        "d": ("stock_reset:S1", False),
+        "e": ("store_anomalies:S2; stock_reset:S1", False),
     }[case]
     row = await shop_row(rig, p.shop.shop_id)
-    assert (row["halt"], row["write_streak"]) == (halt, 0)
-    assert await _tracked(rig, p) is tracked
-    assert await journal(rig, p.shop.shop_id) == [(100, 94, "undercut_first", "applied", note)]
+    assert (row["halt"], row["write_streak"]) == (None, 0)
+    assert await _tracked(rig, p) is False
+    expected: list[tuple[Any, ...]] = [(100, 94, "undercut_first", "applied", note)]
+    if mark:
+        expected.append((100, 100, "store_anomalies", "no_change", None))
+    assert await journal(rig, p.shop.shop_id) == expected
+    assert bool(await _store_anomaly_notices(rig, p)) is mark
+    if case in ("c", "d", "e"):
+        sql = "SELECT stock_reset_points FROM product WHERE id=:i"
+        assert await fetch(rig, sql, i=p.product_id) == [("S1",)]
     assert (await _write_row(rig, p)) == ("confirmed", None, False)
+
+
+async def test_stock_check_with_other_anomaly_locks_the_product_before_the_write_row(
+    rig: Rig, redis_client: Redis, redis_prefix: str
+) -> None:
+    """Порядок блокировок (ADR 0054): товар раньше `price_write`, иначе взаимная блокировка."""
+    p = await _sent_stock(rig, redis_client, redis_prefix, 5)
+    await _verify(p, 30)
+    p.client.verify_results = [_verdict(applied=True, stores=("S1",))]
+    async with rig.engine.connect() as holder:
+        await holder.execute(
+            text("SELECT id FROM product WHERE id = :i FOR UPDATE"), {"i": p.product_id}
+        )
+        task = asyncio.create_task(_verify(p, 300))
+        for _ in range(200):  # ждём, пока проверка встанет на блокировке товара
+            waiting = await fetch(
+                rig,
+                "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid"
+                " WHERE NOT l.granted AND a.datname = current_database()",
+            )
+            if waiting[0][0]:
+                break
+            await asyncio.sleep(0.05)
+        else:
+            task.cancel()
+            pytest.fail("проверка не дошла до блокировки товара")
+        async with rig.engine.begin() as probe:  # строка записи ещё свободна
+            await probe.execute(
+                text("SELECT 1 FROM price_write WHERE product_id = :i FOR UPDATE NOWAIT"),
+                {"i": p.product_id},
+            )
+        await holder.rollback()
+        await task
+    assert await _tracked(rig, p) is False
 
 
 async def test_stock_check_after_idle_still_runs(
@@ -883,42 +983,88 @@ async def test_late_counted_confirmation_is_already_strict(
 async def test_first_check_anomalies_skip_the_stock_check(
     case: str, rig: Rig, redis_client: Redis, redis_prefix: str
 ) -> None:
-    """Т24: аномалии первой проверки отменяют вторую; сброс остатка выключает товар."""
+    """Т46: аномалии первой проверки отменяют вторую; товар выключен, магазин нет."""
     p = await _sent_stock(rig, redis_client, redis_prefix, 5)
+    await execute(rig, "UPDATE product SET current_price=100 WHERE id=:i", i=p.product_id)
     p.client.verify_results = [
         {"a": anomalies("S1"), "b": stock_reset(), "c": stock_reset(extra=("S2",))}[case]
     ]
     await _verify(p, 30)
-    halt, note, tracked = {
-        "a": ("store_anomalies", "store_anomalies:S1", True),
-        "b": (None, "stock_reset:S1", False),
-        "c": ("store_anomalies", "store_anomalies:S2; stock_reset:S1", False),
+    note, mark = {
+        "a": ("store_anomalies:S1", True),
+        "b": ("stock_reset:S1", False),
+        "c": ("store_anomalies:S2; stock_reset:S1", False),
     }[case]
     row = await shop_row(rig, p.shop.shop_id)
-    assert (row["halt"], row["write_streak"]) == (halt, 0)
-    assert await _tracked(rig, p) is tracked
-    assert await journal(rig, p.shop.shop_id) == [(100, 94, "undercut_first", "applied", note)]
+    assert (row["halt"], row["write_streak"]) == (None, 0)
+    assert await _tracked(rig, p) is False
+    expected: list[tuple[Any, ...]] = [(100, 94, "undercut_first", "applied", note)]
+    if mark:
+        expected.append((100, 100, "store_anomalies", "no_change", None))
+    assert await journal(rig, p.shop.shop_id) == expected
+    assert bool(await _store_anomaly_notices(rig, p)) is mark
     assert (await _write_row(rig, p))[:2] == ("confirmed", None)
 
 
 @pytest.mark.parametrize("stock", [5, None])
-async def test_unapplied_counted_write_halts_on_store_anomalies(
+async def test_unapplied_counted_write_untracks_on_store_anomalies(
     stock: int | None, rig: Rig, redis_client: Redis, redis_prefix: str
 ) -> None:
+    """Т49."""
     p = await _sent_stock(rig, redis_client, redis_prefix, stock)
+    await execute(rig, "UPDATE product SET current_price=100 WHERE id=:i", i=p.product_id)
     await _checks_until_300(p)
     row = listed_product(p.sku, p.shop.merchant_uid, 95, stock_count=stock)
     p.client.verify_results = [_verdict(applied=False, stores=("S1",), mismatch=True, row=row)]
     await _verify(p, 300)
     counted = stock == 5
     assert p.client.verified_settled[-1] is counted
-    assert (await shop_row(rig, p.shop.shop_id))["halt"] == ("store_anomalies" if counted else None)
-    assert await journal(rig, p.shop.shop_id) == [
-        (100, 94, "undercut_first", "unconfirmed", "not_confirmed")
-    ]
+    assert (await shop_row(rig, p.shop.shop_id))["halt"] is None
     assert (await _write_row(rig, p)) == ("receipt", at(600), True)
-    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 1
-    assert await _tracked(rig, p) is True
+    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 0  # срок 300 с не ошибка
+    assert await _tracked(rig, p) is (not counted)
+    assert bool(await _store_anomaly_notices(rig, p)) is counted
+    assert (await journal(rig, p.shop.shop_id))[0] == (
+        100,
+        94,
+        "undercut_first",
+        "unconfirmed",
+        "not_confirmed",
+    )
+
+
+async def test_anomaly_before_the_final_error_leaves_the_series_alone(
+    rig: Rig, redis_client: Redis, redis_prefix: str
+) -> None:
+    """Т54: товар выключен аномалией на 300 с, итоговая ошибка на 600 с не засчитывается."""
+    p = await _sent_stock(rig, redis_client, redis_prefix, 5)
+    await execute(rig, "UPDATE product SET current_price=100 WHERE id=:i", i=p.product_id)
+    await execute(rig, "UPDATE product SET write_error_streak=2 WHERE id=:i", i=p.product_id)
+    await _checks_until_300(p)
+    row = listed_product(p.sku, p.shop.merchant_uid, 95, stock_count=5)
+    p.client.verify_results = [_verdict(applied=False, stores=("S1",), mismatch=True, row=row)]
+    await _verify(p, 300)
+    assert await _tracked(rig, p) is False
+    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 2
+    assert await _store_anomaly_notices(rig, p) == [(True, False)]
+    p.client.verify_results = [not_applied()]
+    await _verify(p, 600)
+    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 2
+    assert await fetch(
+        rig,
+        "SELECT count(*) FROM product_notice WHERE product_id=:i AND kind='product_write_errors'",
+        i=p.product_id,
+    ) == [(0,)]
+    assert "write_errors" not in [r[2] for r in await journal(rig, p.shop.shop_id)]
+    status, next_at, counted = (
+        await fetch(
+            rig,
+            "SELECT status, next_verify_at, error_counted FROM price_write WHERE product_id=:i",
+            i=p.product_id,
+        )
+    )[0]
+    assert (status, next_at, counted) == ("expired", None, True)
+    assert (await shop_row(rig, p.shop.shop_id))["halt"] is None
 
 
 async def test_unapplied_counted_write_with_reset_untracks_the_product(
@@ -937,7 +1083,7 @@ async def test_unapplied_counted_write_with_reset_untracks_the_product(
     note = "not_confirmed; stock_reset:S1"
     assert await journal(rig, p.shop.shop_id) == [(100, 94, "undercut_first", "unconfirmed", note)]
     assert (await _write_row(rig, p)) == ("receipt", at(600), True)
-    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 1
+    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 0  # срок 300 с не ошибка
     p.client.verify_results = [stock_reset(applied=False, mismatches={CITY_ID: (94, 95)})]
     await _verify(p, 600)
     status, next_at, _ = await _write_row(rig, p)
@@ -1180,11 +1326,21 @@ async def test_anomaly_without_reset_is_not_a_reset_even_if_the_listing_looks_li
         )
     ]
     await _verify(p, 30)
-    assert await journal(rig, p.shop.shop_id) == [
-        (100, 94, "undercut_first", "applied", "store_anomalies:S2")
-    ]
-    assert await _tracked(rig, p) is True
-    assert (await shop_row(rig, p.shop.shop_id))["halt"] == "store_anomalies"
+    assert (await journal(rig, p.shop.shop_id))[0] == (
+        100,
+        94,
+        "undercut_first",
+        "applied",
+        "store_anomalies:S2",
+    )
+    assert await fetch(
+        rig,
+        "SELECT stock_reset_at, stock_reset_points FROM product WHERE id=:i",
+        i=p.product_id,
+    ) == [(None, None)]
+    assert await _tracked(rig, p) is False  # выключен прочей аномалией, не сбросом
+    assert await _store_anomaly_notices(rig, p) == [(True, False)]
+    assert (await shop_row(rig, p.shop.shop_id))["halt"] is None
 
 
 async def test_reset_found_by_the_last_check_after_a_failed_300_is_noted(

@@ -67,14 +67,18 @@ class OwnerEventKind(StrEnum):
 
 
 class SaleKind(StrEnum):
-    """Вид-событие `product_notice` о снятии, возврате и новом товаре (ADR 0050).
+    """Вид-событие `product_notice`: снятие, возврат, новый товар (ADR 0050), ошибки записи (0053).
 
-    Не `NotificationKind`: у этих видов нет переключателей в настройках (их включает В4).
+    Не `NotificationKind`: у этих видов нет своих переключателей в настройках. Переключатель
+    задаёт таблица `SALE_TOGGLE` в `api/notices.py`: В4 для снятия, возврата и нового товара,
+    Б1 для выключения товара после ошибок записи или изменения складов (ADR 0054).
     """
 
     OFF_SALE = "product_off_sale"  # бот выключил товар: снят с продажи
     BACK = "product_back_on_sale"  # скрытый товар снова в продаже
     NEW = "product_new"  # в выдаче артикул, которого в базе не было
+    WRITE_ERRORS = "product_write_errors"  # бот выключил товар: Kaspi не применил цену 3 раза
+    STORE_ANOMALIES = "product_store_anomalies"  # бот выключил товар: Kaspi изменил склады
 
 
 class NotificationKind(StrEnum):
@@ -273,6 +277,7 @@ class Shop(Base):
     # `halted_at` той остановки, по которой исход уведомления окончательный (ADR 0025).
     halt_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     login_error_streak: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # Больше не пишется (ADR 0053): серия ошибок записи ведётся по товару.
     write_error_streak: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     # Версия состояния, созданная автовходом и ещё не подтверждённая запросом кабинета.
     unproven_login_version: Mapped[int | None] = mapped_column(Integer)
@@ -367,6 +372,7 @@ class Product(Base):
         ),
         # Скрытый снятый товар не отслеживается (ADR 0050).
         CheckConstraint("off_sale_at IS NULL OR NOT tracked", name="off_sale_not_tracked"),
+        CheckConstraint("write_error_streak >= 0", name="write_error_streak_not_negative"),
         Index(
             "ix_product_shop_id_last_checked_at",
             "shop_id",
@@ -427,6 +433,9 @@ class Product(Base):
     off_sale_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Последнее подтверждающее чтение `edit-price` в проверке товара (`last_checked_at` не то).
     availability_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Серия итоговых ошибок записи цены подряд (ADR 0053); включение товара владельцем
+    # обнуляет её (ADR 0054, п. 4а).
+    write_error_streak: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     # Текущий отказ записи и серия временных отказов.
     refusal_reason: Mapped[str | None] = mapped_column(Text)
     refusal_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

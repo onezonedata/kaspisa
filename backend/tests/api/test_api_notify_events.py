@@ -324,9 +324,7 @@ async def test_halt_notification_happy_path(deps: ApiDeps, raw_engine: AsyncEngi
 
         async with deps.database.tenant(tenant) as scope:
             await scope.shops.clear_halt(shop)
-            await scope.shops.record_write_outcome(
-                shop, ok=False, limit=1, now=now + timedelta(seconds=1)
-            )
+            await scope.shops.halt(shop, "write_errors", now + timedelta(seconds=1))
             await scope.commit()
         await notify_halts(deps)
         assert sent_messages(mock)[1:] == [Sent(T, "42", text_halted("30001", "write_errors"))]

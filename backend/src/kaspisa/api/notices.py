@@ -22,6 +22,7 @@ from kaspisa.db import (
     SkipReason,
 )
 from kaspisa.pricing import Reason
+from kaspisa.worker.constants import PRODUCT_WRITE_ERROR_LIMIT
 
 K = NotificationKind
 
@@ -212,8 +213,23 @@ DIGEST_KINDS: tuple[NotificationKind, ...] = (
     K.BOUNDS_MISSING,
     K.COMPETITORS_UNSEEN,
 )
-# Виды-события загрузки каталога и обработчика (ADR 0050): их переключатель - В4.
-SALE_KINDS: tuple[SaleKind, ...] = (SaleKind.OFF_SALE, SaleKind.BACK, SaleKind.NEW)
+# Виды-события загрузки каталога и обработчика (ADR 0050, 0053): переключатель - `SALE_TOGGLE`.
+SALE_KINDS: tuple[SaleKind, ...] = (
+    SaleKind.OFF_SALE,
+    SaleKind.BACK,
+    SaleKind.NEW,
+    SaleKind.WRITE_ERRORS,
+    SaleKind.STORE_ANOMALIES,
+)
+# Переключатель события: В4 для снятия, возврата и нового товара, Б1 для выключения товара
+# после ошибок записи цены или изменения складов (ADR 0053, 0054, Н4).
+SALE_TOGGLE: dict[SaleKind, NotificationKind] = {
+    SaleKind.OFF_SALE: NotificationKind.PRODUCT_MISSING,
+    SaleKind.BACK: NotificationKind.PRODUCT_MISSING,
+    SaleKind.NEW: NotificationKind.PRODUCT_MISSING,
+    SaleKind.WRITE_ERRORS: NotificationKind.BOT_HALTED,
+    SaleKind.STORE_ANOMALIES: NotificationKind.BOT_HALTED,
+}
 # Порядок пометок в строке товара и в хвосте: события сразу после В4 «пропал из кабинета».
 MARK_ORDER: tuple[NoticeKind, ...] = (
     *DIGEST_KINDS[:3],
@@ -238,6 +254,13 @@ _MARKS: dict[NoticeKind, str] = {
     SaleKind.OFF_SALE: "снят с продажи, отслеживание выключено",
     SaleKind.BACK: "снова в продаже — включите отслеживание",
     SaleKind.NEW: "новый товар",
+    SaleKind.WRITE_ERRORS: (
+        f"отслеживание выключено: Kaspi {PRODUCT_WRITE_ERROR_LIMIT} раза подряд не применил цену"
+    ),
+    SaleKind.STORE_ANOMALIES: (
+        "отслеживание выключено: после изменения цены Kaspi изменил склады или остатки — "
+        "проверьте их в кабинете"
+    ),
     K.CHECK_FAILING: "проверка не проходит больше 30 минут",
     K.RECOMMENDED_NO_COMPETITORS: "рекомендованная цена — конкурентов нет",
     K.RECOMMENDED_ALL_AT_MIN: "рекомендованная цена — все конкуренты достигли минимальной",

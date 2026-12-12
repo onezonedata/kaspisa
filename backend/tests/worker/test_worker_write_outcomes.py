@@ -153,7 +153,7 @@ async def test_set_price_outcomes_on_real_client(
     if expect in ("expired", "unknown"):
         assert writes == [("unknown",)]
         assert [r[3] for r in rows] == ["unconfirmed"]
-        assert streak == (0 if expect == "expired" else 1)
+        assert streak == 0  # неизвестный исход при отправке серию не растит (ADR 0053)
         assert state == ("reauth_required" if expect == "expired" else "connected")
     else:
         assert writes == []

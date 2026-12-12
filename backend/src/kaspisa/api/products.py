@@ -29,6 +29,7 @@ from kaspisa.api.guard import (
 from kaspisa.api.notifications import notify_owner
 from kaspisa.api.schemas import (
     ID_MAX,
+    BulkChanges,
     BulkProductSettingsIn,
     BulkResult,
     ProductOut,
@@ -398,6 +399,16 @@ def _bounds_text(bounds: tuple[int | None, int | None]) -> str:
     return f"{'' if low is None else low}–{'' if high is None else high}"
 
 
+def _reenable(product: Product, changes: ProductSettingsIn | BulkChanges) -> None:
+    """Включение выключенного товара владельцем обнуляет серию ошибок записи (ADR 0054, п. 4а).
+
+    Товар уже заблокирован вызывающим; вызывается до присваивания полей. Другие правки и
+    выключение серию не трогают.
+    """
+    if "tracked" in changes.model_fields_set and changes.tracked is True and not product.tracked:
+        product.write_error_streak = 0
+
+
 def _reset_decision(product: Product, bounds: tuple[int | None, int | None]) -> None:
     """Правка товара обнуляет решение бота: до проверки видно «ожидает проверки» (ADR 0020).
 
@@ -449,6 +460,7 @@ async def update_product(
             product.min_price_anchor = next_anchor(
                 body.min_price, product.min_price_anchor, dangerous
             )
+        _reenable(product, body)
         for name in fields:
             setattr(product, name, getattr(body, name))
         product.skip_reason = None  # любая правка товара снимает причину пропуска (ADR 0017)
@@ -507,6 +519,7 @@ async def update_products(
         visible = [product for product in locked if product.off_sale_at is None]
         for product in visible:
             bounds = (product.min_price, product.max_price)
+            _reenable(product, body.changes)
             for name in body.changes.model_fields_set:
                 setattr(product, name, getattr(body.changes, name))
             product.skip_reason = None  # правка снимает причину пропуска (ADR 0017)

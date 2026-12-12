@@ -13,6 +13,7 @@ from worker_testing import (
     NOW,
     Rig,
     execute,
+    fetch,
     journal,
     logged_in,
     not_applied,
@@ -94,18 +95,27 @@ async def test_halted_shop_still_confirms_sent_writes_and_keeps_halt(
 # --- Т48 ---
 
 
-async def test_three_unknown_outcomes_halt_and_fourth_write_is_blocked(
+async def test_three_unknown_outcomes_untrack_the_product_and_do_not_halt_the_shop(
     rig: Rig, redis_client: Redis, redis_prefix: str
 ) -> None:
+    """Т7: исход при отправке серию не растит; ошибку даёт итоговая проверка на 600 с."""
+    from kaspisa.worker.confirm import verify_open_writes
+
     p = await prepare(rig, redis_client, redis_prefix)
+    await hold_lease(rig, p.shop, "w1", at(100_000))
     for index in range(3):
-        result = await _unknown_write(p, 601 * index)
+        start = 601 * index
+        result = await _unknown_write(p, start)
         assert result.outcome is WriteOutcome.UNKNOWN
-        row = await shop_row(rig, p.shop.shop_id)
-        assert row["write_streak"] == index + 1
-    assert row["halt"] == "write_errors"
-    result = await _unknown_write(p, 601 * 3)
-    assert (result.outcome, result.reason) == (WriteOutcome.SKIPPED, "halted")
+        assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == index
+        await execute(rig, "UPDATE price_write SET next_verify_at=:n", n=at(start + 600))
+        p.client.verify_results = [not_applied()]
+        p.clock.now = at(start + 600)
+        await verify_open_writes(p.sctx)
+    row = await shop_row(rig, p.shop.shop_id)
+    assert (row["write_streak"], row["halt"]) == (0, None)  # серия обнулена при выключении
+    tracked = await fetch(rig, "SELECT tracked FROM product WHERE id=:i", i=p.product_id)
+    assert tracked == [(False,)]
     assert len(p.client.sent) == 3
 
 
@@ -116,19 +126,14 @@ async def test_confirmed_write_resets_the_write_series(
 
     p = await prepare(rig, redis_client, redis_prefix)
     await hold_lease(rig, p.shop, "w1", at(100_000))
-    await _unknown_write(p, 0)
-    await _unknown_write(p, 601)
-    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 2
-    del p.client.errors["set_price"]
+    await execute(rig, "UPDATE product SET write_error_streak=2 WHERE id=:i", i=p.product_id)
     p.clock.now = at(1202)
     assert (await p.write(94)).outcome is WriteOutcome.SENT
     p.clock.now = at(1232)
     await verify_open_writes(p.sctx)
-    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 0
-    await _unknown_write(p, 2000)
-    await _unknown_write(p, 2601)
-    row = await shop_row(rig, p.shop.shop_id)
-    assert (row["write_streak"], row["halt"]) == (2, None)
+    assert await fetch(
+        rig, "SELECT write_error_streak FROM product WHERE id=:i", i=p.product_id
+    ) == [(0,)]
 
 
 async def test_refusals_do_not_grow_the_write_series(

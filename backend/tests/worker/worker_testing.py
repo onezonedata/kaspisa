@@ -617,10 +617,13 @@ async def execute(rig: Rig, sql: str, **params: Any) -> None:
 
 
 async def shop_row(rig: Rig, shop_id: uuid.UUID) -> dict[str, Any]:
+    # `write_streak` - наибольшая серия итоговых ошибок записи среди товаров магазина
+    # (этап 33, ADR 0053): серия ведётся по товару, а не по магазину.
     rows = await fetch(
         rig,
         "SELECT connection_state, connection_error, connection_version, halt_reason, "
-        "claimed_by, claimed_until, login_error_streak, write_error_streak, "
+        "claimed_by, claimed_until, login_error_streak, "
+        "(SELECT COALESCE(MAX(write_error_streak), 0) FROM product WHERE shop_id = shop.id), "
         "unproven_login_version FROM shop WHERE id = :i",
         i=shop_id,
     )

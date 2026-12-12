@@ -40,7 +40,6 @@ from kaspisa.worker.constants import (
     PRICE_WRITE_WINDOW_SECONDS,
     RATE_LIMIT_PAUSE_MIN_SECONDS,
     SET_PRICE_TIMEOUT_SECONDS,
-    WRITE_ERROR_LIMIT,
     WRITE_MAX_LIMITER_WAIT_SECONDS,
 )
 from kaspisa.worker.context import SliceContext
@@ -218,7 +217,7 @@ async def write_price(
     try:
         receipt = await ctx.access.cabinet_write(send)
     except asyncio.CancelledError:
-        await asyncio.shield(_mark_unknown(ctx, product, change_id, "cancelled", count=True))
+        await asyncio.shield(_mark_unknown(ctx, product, change_id, "cancelled"))
         raise
     except WriteRefusedError as exc:
         refusal = exc.reason
@@ -234,7 +233,7 @@ async def write_price(
         raise
     except SessionExpiredError:
         # 3xx и 401 на записи: «не применено» не доказано, запрет остаётся; это ошибка доступа
-        await _mark_unknown(ctx, product, change_id, "session_expired", count=False)
+        await _mark_unknown(ctx, product, change_id, "session_expired")
         return WriteResult(WriteOutcome.UNKNOWN, "session_expired")
     except SessionStateError:  # фаза сессии проверена до отправки: ничего не ушло
         await _discard(
@@ -243,7 +242,7 @@ async def write_price(
         raise ShopUnavailable from None
     except PriceWriteOutcomeUnknownError as exc:
         if exc.kind not in LIMITER_KINDS:  # иначе сбой ограничителя до отправки
-            await _mark_unknown(ctx, product, change_id, f"unknown:{exc.kind}", count=True)
+            await _mark_unknown(ctx, product, change_id, f"unknown:{exc.kind}")
             return WriteResult(WriteOutcome.UNKNOWN, exc.kind)
         await _discard(
             ctx, product, change_id, None, decision, current_price, new_price, None, pending=pending
@@ -253,7 +252,7 @@ async def write_price(
         raise LimiterUnavailableError(exc.kind) from None
     except (KaspiError, TimeoutError) as exc:
         name = type(exc).__name__
-        await _mark_unknown(ctx, product, change_id, name, count=True)
+        await _mark_unknown(ctx, product, change_id, name)
         return WriteResult(WriteOutcome.UNKNOWN, name)
     else:
         await _mark_sent(ctx, product, receipt.job_id)
@@ -499,25 +498,15 @@ async def _mark_sent(ctx: SliceContext, product: Product, job_id: str) -> None:
         logger.error("товар %s: статус записи не сохранён (%s)", product.id, type(exc).__name__)
 
 
-async def _mark_unknown(
-    ctx: SliceContext, product: Product, change_id: int, error: str, *, count: bool
-) -> None:
-    """Исход неизвестен: запрет остаётся; `count` - входит ли случай в серию ошибок записи.
+async def _mark_unknown(ctx: SliceContext, product: Product, change_id: int, error: str) -> None:
+    """Исход неизвестен: запрет остаётся, серия ошибок записи не меняется.
 
-    Учтённая при отправке ошибка помечается `error_counted`: на сроке 300 с её не повторяют.
+    Ошибку засчитает только итоговая проверка на 600 с, если она не увидит цену (ADR 0053).
     """
     try:
         async with ctx.worker.database.tenant(ctx.tenant_id) as scope:
-            # Порядок блокировок везде один: магазин, товар, price_write.
-            if count:
-                await scope.shops.record_write_outcome(
-                    product.shop_id, ok=False, limit=WRITE_ERROR_LIMIT, now=ctx.worker.clock()
-                )
             await scope.products.clear_refusal(product.id)
-            if count:
-                await scope.price_writes.set_status(product.id, "unknown", error_counted=True)
-            else:
-                await scope.price_writes.set_status(product.id, "unknown")
+            await scope.price_writes.set_status(product.id, "unknown")
             await scope.price_changes.set_result(change_id, PriceChangeResult.UNCONFIRMED, error)
             await scope.commit()
     except Exception as exc:  # статус останется `sending`: запрет не снимается

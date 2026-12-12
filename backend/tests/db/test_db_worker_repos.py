@@ -235,31 +235,28 @@ async def _committed_shop(database: Database, database_url: str) -> tuple[uuid.U
         await engine.dispose()
 
 
-async def test_parallel_write_errors_are_counted_atomically(
+async def test_parallel_login_errors_are_counted_atomically(
     committed: Database, database_url: str
 ) -> None:
     tenant, shop = await _committed_shop(committed, database_url)
 
     async def one() -> None:
         async with committed.tenant(_t(tenant)) as scope:
-            await scope.shops.record_write_outcome(shop, ok=False, limit=3, now=NOW)
+            await scope.shops.record_login_outcome(shop, ok=False, limit=3, now=NOW)
             await scope.commit()
 
     await asyncio.gather(*[one() for _ in range(20)])
     async with committed.tenant(_t(tenant)) as scope:
         loaded = await scope.shops.get(shop)
         assert loaded is not None
-        assert loaded.write_error_streak == 20
-        assert loaded.halt_reason == "write_errors"
-        assert loaded.login_error_streak == 0
+        assert loaded.login_error_streak == 20
+        assert loaded.halt_reason == "login_errors"
+        assert loaded.write_error_streak == 0
 
 
 @pytest.mark.parametrize(
     ("method", "reason", "column"),
-    [
-        ("record_write_outcome", "write_errors", "write_error_streak"),
-        ("record_login_outcome", "login_errors", "login_error_streak"),
-    ],
+    [("record_login_outcome", "login_errors", "login_error_streak")],
 )
 async def test_streak_halts_on_third_and_resets_on_success(
     method: str, reason: str, column: str, database: Database, connection: AsyncConnection
@@ -290,8 +287,8 @@ async def test_success_resets_series_before_limit(
     shop = await insert_shop(connection, tenant)
     async with database.tenant(_t(tenant)) as scope:
         for ok in (False, False, True, False, False):
-            loaded = await scope.shops.record_write_outcome(shop, ok=ok, limit=3, now=NOW)
-        assert loaded.write_error_streak == 2
+            loaded = await scope.shops.record_login_outcome(shop, ok=ok, limit=3, now=NOW)
+        assert loaded.login_error_streak == 2
         assert loaded.halt_reason is None
 
 
@@ -299,8 +296,10 @@ async def test_halt_and_clear_halt(database: Database, connection: AsyncConnecti
     tenant = await insert_tenant(connection)
     other = await insert_tenant(connection)
     shop = await insert_shop(connection, tenant)
+    await connection.execute(
+        text("UPDATE shop SET write_error_streak = 2 WHERE id = :i"), {"i": shop}
+    )
     async with database.tenant(_t(tenant)) as scope:
-        await scope.shops.record_write_outcome(shop, ok=False, limit=9, now=NOW)
         await scope.shops.record_login_outcome(shop, ok=False, limit=9, now=NOW)
         halted = await scope.shops.halt(shop, "store_anomalies", NOW)
         assert (halted.halt_reason, halted.halted_at) == ("store_anomalies", NOW)
@@ -312,12 +311,52 @@ async def test_halt_and_clear_halt(database: Database, connection: AsyncConnecti
         for call in (
             scope.shops.halt(shop, "x", NOW),
             scope.shops.clear_halt(shop),
-            scope.shops.record_write_outcome(shop, ok=False, limit=3, now=NOW),
             scope.shops.record_login_outcome(shop, ok=False, limit=3, now=NOW),
             scope.shops.lock_for_write(shop),
         ):
             with pytest.raises(NotFoundError):
                 await call
+
+
+async def test_clear_halt_keeps_product_series(
+    database: Database, connection: AsyncConnection
+) -> None:
+    """Т31: снятие остановки обнуляет серии магазина, строки товаров не трогает."""
+    tenant = await insert_tenant(connection)
+    shop = await insert_shop(connection, tenant, halt_reason="write_errors")
+    for _ in range(2):
+        await insert_product(connection, tenant, shop)
+    await connection.execute(
+        text("UPDATE shop SET write_error_streak = 2, login_error_streak = 1 WHERE id = :s"),
+        {"s": shop},
+    )
+    await connection.execute(
+        text("UPDATE product SET write_error_streak = 1 WHERE shop_id = :s"), {"s": shop}
+    )
+    async with database.tenant(_t(tenant)) as scope:
+        cleared = await scope.shops.clear_halt(shop)
+        assert (cleared.halt_reason, cleared.halted_at) == (None, None)
+        assert (cleared.write_error_streak, cleared.login_error_streak) == (0, 0)
+        rows = await connection.execute(
+            text("SELECT write_error_streak FROM product WHERE shop_id = :s"), {"s": shop}
+        )
+        assert {tuple(row) for row in rows} == {(1,)}
+
+
+async def test_price_write_get_for_update_is_tenant_filtered(
+    database: Database, connection: AsyncConnection
+) -> None:
+    tenant = await insert_tenant(connection)
+    other = await insert_tenant(connection)
+    shop = await insert_shop(connection, tenant)
+    product = await insert_product(connection, tenant, shop)
+    await insert_write(connection, tenant, shop, product)
+    async with database.tenant(_t(tenant)) as scope:
+        row = await scope.price_writes.get_for_update(product)
+        assert row is not None and row.product_id == product
+        assert await scope.price_writes.get_for_update(product + 10_000) is None
+    async with database.tenant(_t(other)) as scope:
+        assert await scope.price_writes.get_for_update(product) is None
 
 
 async def test_lock_for_write_returns_fresh_shop(

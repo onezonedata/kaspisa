@@ -380,3 +380,18 @@ describe("словарь этапа 32: «Проблемы» (Т30, ADR 0052)", 
     expect(t.write.refused).toBe("Kaspi отказал в записи");
   });
 });
+
+describe("словарь этапа 33: остановка бота по магазину и по товару (ADR 0053)", () => {
+  it("тексты остановки и причины журнала", () => {
+    expect(codeText(t.haltReason, "write_errors")).toBe("ошибки записи цены");
+    expect(codeText(t.reason, "store_anomalies")).toBe(
+      "Kaspi изменил склады или остатки после изменения цены — отслеживание выключено",
+    );
+    expect(codeText(t.reason, "write_errors")).toBe(
+      "Kaspi 3 раза подряд не применил цену — отслеживание выключено",
+    );
+    expect(codeText(t.notifyHint, "bot_halted")).toBe(
+      "Бот остановил магазин после ошибок входа или выключил товар после ошибок записи цены или изменения складов и ждёт вас",
+    );
+  });
+});

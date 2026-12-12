@@ -468,18 +468,6 @@ class ShopRepository:
             now=now,
         )
 
-    async def record_write_outcome(
-        self, shop_id: uuid.UUID, *, ok: bool, limit: int, now: datetime
-    ) -> Shop:
-        return await self._record_outcome(
-            shop_id,
-            column=Shop.write_error_streak,
-            reason="write_errors",
-            ok=ok,
-            limit=limit,
-            now=now,
-        )
-
     async def mark_catalog_synced(self, shop_id: uuid.UUID, now: datetime) -> Shop:
         """Каталог загружен: ставит метку и снимает паузу после сбоя."""
         return await self._update(
@@ -511,7 +499,10 @@ class ShopRepository:
         )
 
     async def clear_halt(self, shop_id: uuid.UUID) -> Shop:
-        """Снимает остановку и обнуляет серии. Вызывает человек, не обработчик."""
+        """Снимает остановку и обнуляет серии магазина.
+
+        Вызывает человек, не обработчик. Серии самих товаров не трогаются (ADR 0053, 0054).
+        """
         return await self._update(
             shop_id,
             {
@@ -737,7 +728,12 @@ class ProductRepository:
         return (await self._session.execute(stmt)).scalar_one_or_none()
 
     async def get_for_update(self, product_id: int) -> Product | None:
-        """Блокирует строку до commit и отдаёт свежие значения из базы."""
+        """Блокирует строку до commit и отдаёт свежие значения из базы.
+
+        Несохранённые правки товара сначала уходят в базу: иначе `populate_existing` затёр бы
+        их (автоотправка выключена).
+        """
+        await run_guarded(self._session, self._session.flush)
         stmt = (
             select(Product)
             .where(Product.tenant_id == self._tenant_id, Product.id == product_id)
@@ -1280,6 +1276,19 @@ class PriceWriteRepository:
         stmt = (
             select(PriceWrite)
             .where(PriceWrite.tenant_id == self._tenant_id, PriceWrite.product_id == product_id)
+            .execution_options(populate_existing=True)
+        )
+        return (await self._session.execute(stmt)).scalar_one_or_none()
+
+    async def get_for_update(self, product_id: int) -> PriceWrite | None:
+        """Блокирует строку до commit и отдаёт свежие значения: сверка строки после сети.
+
+        Порядок блокировок в транзакции: магазин, товар, затем `price_write` (ADR 0053).
+        """
+        stmt = (
+            select(PriceWrite)
+            .where(PriceWrite.tenant_id == self._tenant_id, PriceWrite.product_id == product_id)
+            .with_for_update()
             .execution_options(populate_existing=True)
         )
         return (await self._session.execute(stmt)).scalar_one_or_none()

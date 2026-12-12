@@ -142,7 +142,7 @@ async def test_quota_boundary_for_a_single_write(
 async def test_cancelled_send_keeps_hold_and_marks_it_unknown(
     rig: Rig, redis_client: Redis, redis_prefix: str
 ) -> None:
-    """Отмена вокруг `set_price`: запрет в `unknown`, причина `cancelled`, серия растёт (Н9)."""
+    """Отмена вокруг `set_price`: запрет в `unknown`, причина `cancelled`, серия не растёт."""
     p = await prepare(rig, redis_client, redis_prefix)
     p.client.errors["set_price"] = asyncio.CancelledError()
     with pytest.raises(asyncio.CancelledError):
@@ -152,7 +152,7 @@ async def test_cancelled_send_keeps_hold_and_marks_it_unknown(
     assert await journal(rig, p.shop.shop_id) == [
         (100, 94, "undercut_first", "unconfirmed", "cancelled")
     ]
-    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 1
+    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 0
 
 
 # --- слайс: пропуск записи ---

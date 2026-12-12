@@ -427,7 +427,7 @@ async def test_no_read_when_row_exists_or_write_applied(
     p.client.verify_results = [mismatch for _ in range(40)]
     await _verify(p, 300)
     assert _reads(p) == 0
-    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 1
+    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 0  # срок 300 с не ошибка
 
     other = await _sent(rig, redis_client, redis_prefix)  # applied=True, listing=None
     await _verify(other, 300)

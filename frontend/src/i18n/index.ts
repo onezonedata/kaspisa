@@ -57,7 +57,8 @@ type ReasonCode =
   | "out_of_bounds" | "at_min_price" | "bounds_missing"
   | "min_reached_recommended" | "all_below_min_recommended"
   | "bonus_step_down" | "bonus_probe_up" | "bonus_recommended" | "bonus_next_place"
-  | "bonus_card_stale" | "bonus_probe_paused" | "off_sale";
+  | "bonus_card_stale" | "bonus_probe_paused" | "off_sale"
+  | "write_errors" | "store_anomalies";
 
 /** Итог записи цены для решения «менять» (`decision_write`). */
 type WriteCode =
