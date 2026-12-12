@@ -268,6 +268,8 @@ async def test_failed_check_before_900_leads_to_expired_unchecked_without_an_err
     state = await product_state(rig, p.product_id)
     assert state["streak"] == 1
     assert [r[4] for r in await journal(rig, p.shop.shop_id)] == ["expired_unchecked"]
+    # сбойные проверки итога не выясняют (ADR 0056)
+    assert await fetch(rig, "SELECT resolved_at FROM price_change") == [(None,)]
 
 
 # --- Т38: простой у нескольких товаров ---

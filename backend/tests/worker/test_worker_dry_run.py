@@ -30,6 +30,7 @@ async def test_dry_run_journals_decision_without_writing(
     assert client.methods() == ["find_product", "get_offers"]
     assert await journal(rig, p.shop.shop_id) == [(100, 94, "undercut_first", "dry_run", None)]
     assert await fetch(rig, "SELECT 1 FROM price_write") == []
+    assert await fetch(rig, "SELECT resolved_at FROM price_change") == [(None,)]
     p.clock.advance(61)
     await run_one_slice(p.ctx, p.database)
     assert len(await journal(rig, p.shop.shop_id)) == 1  # то же решение не дублируется

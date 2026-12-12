@@ -88,6 +88,7 @@ export function makePriceChange(o: Partial<PriceChange> = {}): PriceChange {
     result: "dry_run",
     error: null,
     created_at: "2026-11-15T10:00:00Z",
+    resolved_at: null,
     ...o,
   };
 }

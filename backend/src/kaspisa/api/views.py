@@ -145,6 +145,7 @@ def price_change_out(change: PriceChange, *, sku: str, title: str) -> PriceChang
         sku=sku,
         title=title,
         created_at=change.created_at,
+        resolved_at=change.resolved_at,
         old_price=change.old_price,
         new_price=change.new_price,
         reason=change.reason,

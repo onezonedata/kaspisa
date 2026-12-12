@@ -433,6 +433,17 @@ async def test_price_changes_journal(deps: ApiDeps, raw_engine: AsyncEngine) -> 
     assert (body["limit"], body["offset"]) == (50, 0)
     assert body["items"][0]["result"] == "unconfirmed"
     assert body["items"][0]["cities_aligned"] is False
+    assert body["items"][0]["resolved_at"] is None
+    await sql_scalar(
+        raw_engine,
+        "UPDATE price_change SET resolved_at = created_at + interval '30 seconds' "
+        "WHERE id = :i RETURNING id",
+        i=changes[3],
+    )
+    resolved = (await client.get(url)).json()["items"][0]
+    assert datetime.fromisoformat(resolved["resolved_at"]) - datetime.fromisoformat(
+        resolved["created_at"]
+    ) == timedelta(seconds=30)
 
     only_first = await client.get(f"{url}?product_id={first}")
     assert [item["id"] for item in only_first.json()["items"]] == changes[2::-1][:3]

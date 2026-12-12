@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { fill, journalErrorText, refusalText, t } from "@/i18n";
@@ -210,5 +210,46 @@ describe("PriceChangeList: «Обновить» (Т47)", () => {
     fetchMock.mockResolvedValue(jsonResponse(404, { code: "not_found" }));
     render(<PriceChangeList shopId={SHOP} />);
     expect(await screen.findByText(t.errors.not_found)).toBeInTheDocument();
+  });
+});
+
+/** Ячейки столбца «Итог через» по порядку строк. */
+async function resolvedCells(): Promise<string[]> {
+  const header = await screen.findByRole("columnheader", { name: t.ui.colResolvedIn });
+  const index = Array.from(header.parentElement!.children).indexOf(header);
+  const body = screen.getAllByRole("row").slice(1);
+  return body.map((row) => within(row).getAllByRole("cell")[index].textContent ?? "");
+}
+
+describe("PriceChangeList: столбец «Итог через» (Т14–Т16, ADR 0055)", () => {
+  it("Т14: задержка от created_at до resolved_at и подсказка у заголовка", async () => {
+    const at = (time: string) => `2026-11-15T${time}Z`;
+    reply([
+      makePriceChange({ id: 1, result: "applied", resolved_at: at("10:00:30") }),
+      makePriceChange({ id: 2, result: "applied", resolved_at: at("10:03:00") }),
+      makePriceChange({ id: 3, result: "applied", resolved_at: at("10:04:59.600") }),
+      makePriceChange({ id: 4, result: "unconfirmed", resolved_at: at("10:10:00.400") }),
+      makePriceChange({ id: 5, result: "unconfirmed", resolved_at: at("10:04:30") }),
+    ]);
+    render(<PriceChangeList shopId={SHOP} />);
+    expect(await resolvedCells()).toEqual(["30 с", "3 мин", "5 мин", "10 мин", "4 мин 30 с"]);
+    const header = screen.getByRole("columnheader", { name: t.ui.colResolvedIn });
+    expect(header).toHaveAttribute("title", t.ui.colResolvedInHint);
+  });
+
+  it("Т15: без resolved_at в ячейке «—»", async () => {
+    reply([
+      makePriceChange({ id: 1, result: "failed", resolved_at: null }),
+      makePriceChange({ id: 2, result: "dry_run", resolved_at: null }),
+    ]);
+    render(<PriceChangeList shopId={SHOP} />);
+    expect(await resolvedCells()).toEqual(["—", "—"]);
+  });
+
+  it("Т16: столбец есть и в журнале карточки товара", async () => {
+    reply([makePriceChange({ result: "applied", resolved_at: "2026-11-15T10:00:30Z" })]);
+    render(<PriceChangeList shopId={SHOP} productId={5} />);
+    expect(await resolvedCells()).toEqual(["30 с"]);
+    expect(screen.queryByRole("columnheader", { name: t.ui.colProduct })).toBeNull();
   });
 });

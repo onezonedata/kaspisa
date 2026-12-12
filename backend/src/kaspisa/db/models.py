@@ -491,6 +491,8 @@ class PriceChange(Base):
     shop_id: Mapped[uuid.UUID] = mapped_column(Uuid)
     product_id: Mapped[int] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # когда бот выяснил окончательный итог отправленной записи (ADR 0055)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     old_price: Mapped[int] = mapped_column(Integer)
     new_price: Mapped[int] = mapped_column(Integer)
     reason: Mapped[str] = mapped_column(String(64))

@@ -1173,6 +1173,22 @@ class PriceChangeRepository:
         if found.first() is None:
             raise NotFoundError
 
+    async def set_resolved_at(self, change_id: int, at: datetime) -> None:
+        """Время итога (ADR 0055): не раньше `created_at`; уже записанное не меняется."""
+        stmt = (
+            update(PriceChange)
+            .where(PriceChange.tenant_id == self._tenant_id, PriceChange.id == change_id)
+            .values(
+                resolved_at=func.coalesce(
+                    PriceChange.resolved_at, func.greatest(PriceChange.created_at, at)
+                )
+            )
+            .returning(PriceChange.id)
+        )
+        found = await run_guarded(self._session, lambda: self._session.execute(stmt))
+        if found.first() is None:
+            raise NotFoundError
+
     def _sent_since(self, shop_id: uuid.UUID, since: datetime) -> Any:
         return select(PriceChange.created_at).where(
             PriceChange.tenant_id == self._tenant_id,

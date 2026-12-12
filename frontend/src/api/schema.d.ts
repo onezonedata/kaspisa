@@ -830,6 +830,8 @@ export interface components {
             product_id: number;
             /** Reason */
             reason: string;
+            /** Resolved At */
+            resolved_at: string | null;
             /** Result */
             result: string;
             /** Skipped Competitors */

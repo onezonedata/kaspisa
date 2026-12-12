@@ -284,6 +284,8 @@ export interface UiMessages {
   colChange: string;
   colReason: string;
   colResult: string;
+  colResolvedIn: string;
+  colResolvedInHint: string;
   colError: string;
   competitorDetail: string;
   targetDetail: string;

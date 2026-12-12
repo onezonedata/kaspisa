@@ -381,3 +381,5 @@ async def test_refusal_journal_is_not_duplicated(
         "stock_counted",
         "preorder",
     ]
+    resolved = await fetch(rig, "SELECT resolved_at FROM price_change")
+    assert len(resolved) == 3 and all(r[0] is None for r in resolved)

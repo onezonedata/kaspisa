@@ -550,6 +550,9 @@ export const ru: Messages = {
     colChange: "Цена",
     colReason: "Причина",
     colResult: "Результат",
+    colResolvedIn: "Итог через",
+    colResolvedInHint:
+      "Сколько прошло от отправки цены до момента, когда бот выяснил итог. Это не точная задержка Kaspi: до 5 минут бот проверяет раз в 30 секунд, затем на 10-й минуте",
     colError: "Ошибка",
     competitorDetail: "{name} ({id}), цена {price}",
     targetDetail: "целевая {price}",

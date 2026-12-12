@@ -99,6 +99,7 @@ CHECKED: dict[type, set[str]] = {
         "clear_notice",
         "applied_since",
         "restore_notice",  # изоляция: test_db_notices_digest.py
+        "set_resolved_at",  # изоляция: test_db_worker_journal.py
     },
     ProductNoticeRepository: {  # изоляция: test_db_notices.py
         "get",

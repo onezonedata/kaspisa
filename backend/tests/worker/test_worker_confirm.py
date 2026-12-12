@@ -74,6 +74,12 @@ async def _write_row(rig: Rig, p: Prepared) -> tuple[Any, ...]:
     return rows[0]
 
 
+async def _resolved(rig: Rig) -> list[datetime | None]:
+    """`resolved_at` всех строк журнала по порядку id (ADR 0055)."""
+    rows = await fetch(rig, "SELECT resolved_at FROM price_change ORDER BY id")
+    return [r[0] for r in rows]
+
+
 # --- Т42 ---
 
 
@@ -89,6 +95,7 @@ async def test_confirmation_after_first_check(
     assert p.client.verified == [(snapshot, {CITY_ID: 94})]
     assert (await _write_row(rig, p))[:2] == ("confirmed", None)
     assert await journal(rig, p.shop.shop_id) == [(100, 94, "undercut_first", "applied", None)]
+    assert await _resolved(rig) == [at(30)]
     assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 0
     p.clock.now = at(31)
     assert (await p.write(90)).outcome.value == "sent"
@@ -143,12 +150,14 @@ async def test_late_application_is_found_by_the_last_check_at_600(
 ) -> None:
     p = await _sent(rig, redis_client, redis_prefix)
     await _until_deadline(p)
+    assert await _resolved(rig) == [None]  # срок 300 с итогом не считается
     p.client.verify_results = [anomalies()]
     await _verify(p, 600)
     assert len(p.client.verified) == 11
     assert await journal(rig, p.shop.shop_id) == [
         (100, 94, "undercut_first", "applied", "late_applied")
     ]
+    assert await _resolved(rig) == [at(600)]
     assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 0  # позднее применение
     assert (await _write_row(rig, p))[:2] == ("confirmed", None)
     p.clock.now = at(601)
@@ -167,6 +176,7 @@ async def test_last_check_at_600_without_application_expires_the_write(
     assert await journal(rig, p.shop.shop_id) == [
         (100, 94, "undercut_first", "unconfirmed", "not_confirmed")
     ]
+    assert await _resolved(rig) == [at(600)]
     assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 1
     await _verify(p, 900)
     assert len(p.client.verified) == 11  # больше проверок нет
@@ -217,6 +227,7 @@ async def test_row_idle_for_900_seconds_expires_without_a_check(
     assert await journal(rig, p.shop.shop_id) == [
         (100, 94, "undercut_first", "unconfirmed", "expired_unchecked")
     ]
+    assert await _resolved(rig) == [None]  # итог не выяснен (ADR 0056)
     row = await shop_row(rig, p.shop.shop_id)
     assert (row["write_streak"], row["halt"]) == (1, None)
     assert await _tracked(rig, p) is True
@@ -568,6 +579,11 @@ async def test_failed_last_check_at_600_is_not_an_error_and_reschedules(
     await _verify(p, 600)
     assert (await _write_row(rig, p))[:2] == ("receipt", at(630))
     assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 0
+    assert await _resolved(rig) == [None]
+    p.client.verify_results = [not_applied()]
+    await _verify(p, 630)
+    assert [r[3] for r in await journal(rig, p.shop.shop_id)] == ["unconfirmed"]
+    assert await _resolved(rig) == [at(630)]
 
 
 # --- граница 300 с и серия ошибок ---
@@ -582,6 +598,7 @@ async def test_applied_at_299_is_in_time_and_at_300_is_late_both_zero_the_series
         await execute(rig, "UPDATE product SET write_error_streak=2 WHERE id=:i", i=p.product_id)
         await _verify(p, seconds)
         assert [r[3:] for r in await journal(rig, p.shop.shop_id)] == [("applied", error)]
+        assert await _resolved(rig) == [at(seconds)]
         assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 0
         assert await _tracked(rig, p) is True
         await execute(rig, "DELETE FROM price_write")
@@ -603,6 +620,7 @@ async def test_unknown_write_applied_late_zeroes_the_series(
     await execute(rig, "UPDATE price_write SET next_verify_at=:n", n=at(seconds))
     await _verify(p, seconds)
     assert [r[3:] for r in await journal(rig, p.shop.shop_id)] == [("applied", "late_applied")]
+    assert await _resolved(rig) == [at(seconds)]
     assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 0
 
 
@@ -898,6 +916,7 @@ async def test_stock_check_anomalies_untrack(
     if mark:
         expected.append((100, 100, "store_anomalies", "no_change", None))
     assert await journal(rig, p.shop.shop_id) == expected
+    assert (await _resolved(rig))[0] == at(30)  # вторая проверка время не трогает
     assert bool(await _store_anomaly_notices(rig, p)) is mark
     if case in ("c", "d", "e"):
         sql = "SELECT stock_reset_points FROM product WHERE id=:i"
@@ -1214,6 +1233,7 @@ async def test_discarded_attempt_restores_pending_stock_check(
     added = 1 if case == "refused" else 0  # отказ клиента добавляет строку `failed`
     assert len(await journal(rig, p.shop.shop_id)) == rows_before + added
     assert (await shop_row(rig, p.shop.shop_id))["halt"] is None
+    assert (await _resolved(rig))[0] == at(30)  # компенсация время не трогает
     p.client.errors.clear()
     p.client.verify_results = [anomalies()]
     await _verify(p, 300)
@@ -1507,3 +1527,36 @@ async def test_two_points_are_stored_sorted(
     ]
     await _verify(p, 30)
     assert await _reset_columns(rig, p) == (at(30), "S1,S2")
+
+
+# --- ADR 0055: устаревшая проверка и замена записи (Т17, Т18) ---
+
+
+async def test_stale_check_does_not_move_resolved_at(
+    rig: Rig, redis_client: Redis, redis_prefix: str
+) -> None:
+    """Т17: проверка со старым объектом записи после закрытия время и итог не меняет."""
+    from kaspisa.worker.confirm import _verify_one
+
+    p = await _sent(rig, redis_client, redis_prefix)
+    async with p.database.tenant(p.sctx.tenant_id) as scope:
+        old = await scope.price_writes.get(p.product_id)
+    assert old is not None
+    await _verify(p, 30)
+    assert await _resolved(rig) == [at(30)]
+    p.clock.now = at(60)
+    await _verify_one(p.sctx, old)
+    assert await _resolved(rig) == [at(30)]
+    assert [r[3] for r in await journal(rig, p.shop.shop_id)] == ["applied"]
+
+
+async def test_replaced_write_keeps_empty_resolved_at(
+    rig: Rig, redis_client: Redis, redis_prefix: str
+) -> None:
+    """Т18: запись, заменённая новой до закрытия, остаётся без времени итога."""
+    p = await _sent(rig, redis_client, redis_prefix)
+    p.clock.now = at(601)
+    assert (await p.write(90)).outcome.value == "sent"
+    await _verify(p, 631)
+    rows = await fetch(rig, "SELECT result, resolved_at FROM price_change ORDER BY id")
+    assert rows == [("unconfirmed", None), ("applied", at(631))]

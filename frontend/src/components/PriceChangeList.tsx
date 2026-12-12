@@ -5,7 +5,7 @@ import { useCallback, useState } from "react";
 
 import { listPriceChanges } from "@/api/client";
 import type { PriceChange } from "@/api/types";
-import { codeText, fill, journalErrorText, t } from "@/i18n";
+import { codeText, fill, formatDuration, journalErrorText, t } from "@/i18n";
 import { formatDateTime, formatPrice } from "@/lib/format";
 import { useLoad } from "@/lib/use-load";
 import { ErrorMessage } from "./ErrorMessage";
@@ -30,6 +30,13 @@ function details(c: PriceChange): string[] {
   if (c.skipped_competitors > 0) out.push(fill(t.ui.skippedCompetitors, { n: c.skipped_competitors }));
   if (c.cities_aligned) out.push(t.ui.citiesAligned);
   return out;
+}
+
+/** Сколько прошло от отправки цены до итога; «—», если итог не выяснен или не применим. */
+function resolvedIn(c: PriceChange): string {
+  if (c.resolved_at === null) return "—";
+  const ms = Date.parse(c.resolved_at) - Date.parse(c.created_at);
+  return formatDuration(Math.max(0, Math.round(ms / 1000)));
 }
 
 /** Журнал изменений цен магазина или одного товара (если задан `productId`). */
@@ -58,6 +65,7 @@ export function PriceChangeList({ shopId, productId }: { shopId: string; product
               <th className="num">{t.ui.colChange}</th>
               <th>{t.ui.colReason}</th>
               <th>{t.ui.colResult}</th>
+              <th title={t.ui.colResolvedInHint}>{t.ui.colResolvedIn}</th>
               <th>{t.ui.colError}</th>
             </tr>
           </thead>
@@ -83,6 +91,7 @@ export function PriceChangeList({ shopId, productId }: { shopId: string; product
                   ))}
                 </td>
                 <td>{codeText(t.result, c.result)}</td>
+                <td>{resolvedIn(c)}</td>
                 <td className="wrap">{c.error === null ? "" : journalErrorText(c.error)}</td>
               </tr>
             ))}

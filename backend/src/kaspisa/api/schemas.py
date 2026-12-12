@@ -342,6 +342,7 @@ class PriceChangeOut(BaseModel):
     sku: str
     title: str
     created_at: datetime
+    resolved_at: datetime | None
     old_price: int
     new_price: int
     reason: str

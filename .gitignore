@@ -11,6 +11,13 @@ node_modules/
 .next/
 .DS_Store
 .claude/settings.local.json
+.claude/worktrees/
 *.har
+*.dump
+*.pem
+*.key
+*.log
+.coverage
+htmlcov/
 backups/
 /data/

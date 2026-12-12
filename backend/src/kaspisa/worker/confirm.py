@@ -411,6 +411,7 @@ async def _close_off_sale(ctx: SliceContext, scope: TenantScope, check: _Check) 
     await scope.price_changes.clear_notice(
         write.price_change_id, PriceChangeResult.UNCONFIRMED.value
     )
+    await scope.price_changes.set_resolved_at(write.price_change_id, ctx.worker.clock())
     await scope.commit()
 
 
@@ -444,6 +445,7 @@ async def _close_applied(ctx: SliceContext, scope: TenantScope, check: _Check) -
     await scope.price_changes.set_result(
         write.price_change_id, PriceChangeResult.APPLIED, "; ".join(notes) or None
     )
+    await scope.price_changes.set_resolved_at(write.price_change_id, ctx.worker.clock())
     await scope.commit()
 
 
@@ -469,6 +471,7 @@ async def _close_final_error(ctx: SliceContext, scope: TenantScope, check: _Chec
     )
     if mark_deadline or resets:
         await _mark_not_confirmed(scope, write, resets)
+    await scope.price_changes.set_resolved_at(write.price_change_id, ctx.worker.clock())
     await scope.commit()
 
 

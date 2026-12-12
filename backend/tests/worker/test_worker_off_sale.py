@@ -153,6 +153,8 @@ async def test_off_sale_after_write_adds_journal_row_next_to_write_row(
         (100, 94, "undercut_first", "unconfirmed", "off_sale"),
         (1500, 1500, "off_sale", "no_change", None),
     ]
+    rows = await fetch(rig, "SELECT result, resolved_at FROM price_change ORDER BY id")
+    assert rows == [("unconfirmed", at(300)), ("no_change", None)]
 
 
 async def test_off_sale_without_known_price_writes_no_journal_row(
