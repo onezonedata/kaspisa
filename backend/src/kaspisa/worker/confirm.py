@@ -1,4 +1,9 @@
-"""Подтверждение записей цены по срокам 30/300/600 с (ADR 0008, раздел 5.5 проекта; ADR 0053)."""
+"""Подтверждение записей цены: проверки раз в 30 с до 600 с, отметки 300 и 600 с.
+
+ADR 0008 (раздел 5.5 проекта), ADR 0053, ADR 0057. Сверка остатков, чтение `edit-price` и
+пометка «не подтверждена» - только на отметках; промежуточные проверки (330...570 с) лишь
+закрывают применённую запись и идут после остальных проверок (ADR 0058).
+"""
 
 from __future__ import annotations
 
@@ -16,10 +21,10 @@ from kaspisa.kaspi import (
 )
 from kaspisa.kaspi.models import PriceVerification, ProductSnapshot
 from kaspisa.worker.constants import (
+    EXPIRED_UNCHECKED_SECONDS,
     LEASE_SECONDS,
     MAX_VERIFY_PER_SLICE,
     PRODUCT_WRITE_ERROR_LIMIT,
-    VERIFY_AFTER_DEADLINE_INTERVAL_SECONDS,
 )
 from kaspisa.worker.context import SliceContext
 from kaspisa.worker.off_sale import read_off_sale, untrack_off_sale
@@ -27,21 +32,52 @@ from kaspisa.worker.snapshot_codec import snapshot_from_json
 
 logger = logging.getLogger(__name__)
 
-# Запись, не проверявшаяся дольше срока запрета и ещё одного интервала, - реальный простой.
-EXPIRED_UNCHECKED_SECONDS = PRICE_WRITE_HOLD_SECONDS + VERIFY_AFTER_DEADLINE_INTERVAL_SECONDS
 # Причины строки журнала товара, выключенного после ошибок записи или изменения складов.
 WRITE_ERRORS_REASON = "write_errors"
 STORE_ANOMALIES_REASON = "store_anomalies"
 
 
 def _next_check(sent_at: datetime, now: datetime) -> datetime:
-    """Следующая проверка: до срока подтверждения раз в 30 с, после - раз в 5 минут."""
+    """Следующая проверка: раз в 30 с, но не позже ближайшей отметки (300 с, затем 600 с).
+
+    Инвариант (ADR 0057, `_milestone`): до 300 с срок не позже `sent_at + 300`, после - позже.
+    """
     elapsed = (now - sent_at).total_seconds()
-    if elapsed < PRICE_VERIFY_DEADLINE_SECONDS:
-        step = timedelta(seconds=PRICE_VERIFY_FIRST_CHECK_SECONDS)
-        return min(now + step, sent_at + timedelta(seconds=PRICE_VERIFY_DEADLINE_SECONDS))
-    step = timedelta(seconds=VERIFY_AFTER_DEADLINE_INTERVAL_SECONDS)
-    return min(now + step, sent_at + timedelta(seconds=PRICE_WRITE_HOLD_SECONDS))
+    mark = (
+        PRICE_VERIFY_DEADLINE_SECONDS
+        if elapsed < PRICE_VERIFY_DEADLINE_SECONDS
+        else PRICE_WRITE_HOLD_SECONDS
+    )
+    step = timedelta(seconds=PRICE_VERIFY_FIRST_CHECK_SECONDS)
+    return min(now + step, sent_at + timedelta(seconds=mark))
+
+
+def _milestone(write: PriceWrite, now: datetime) -> bool:
+    """Эта проверка - отметка 300 или 600 с (ADR 0057, п. 2).
+
+    Отметка 300 - первая проверка после 300 с: её срок `next_verify_at` не позже
+    `sent_at + 300` (начальный срок и расписание до 300 с дальше не уходят, а после 300 с
+    следующая проверка всегда позже). Отметка 600 - любая проверка при `t >= 600`.
+    """
+    elapsed = (now - write.sent_at).total_seconds()
+    if elapsed >= PRICE_WRITE_HOLD_SECONDS:
+        return True
+    deadline = write.sent_at + timedelta(seconds=PRICE_VERIFY_DEADLINE_SECONDS)
+    return (
+        elapsed >= PRICE_VERIFY_DEADLINE_SECONDS
+        and write.next_verify_at is not None
+        and write.next_verify_at <= deadline
+    )
+
+
+def _between_marks(write: PriceWrite, now: datetime) -> bool:
+    """Промежуточная проверка: неподтверждённая запись, 300 <= t < 600, не отметка."""
+    elapsed = (now - write.sent_at).total_seconds()
+    return (
+        write.status != "confirmed"
+        and PRICE_VERIFY_DEADLINE_SECONDS <= elapsed < PRICE_WRITE_HOLD_SECONDS
+        and not _milestone(write, now)
+    )
 
 
 def _retry_last_check(sent_at: datetime, now: datetime) -> datetime:
@@ -53,14 +89,20 @@ def _retry_last_check(sent_at: datetime, now: datetime) -> datetime:
 async def verify_open_writes(ctx: SliceContext) -> bool:
     """Проверяет открытые записи магазина (не больше `MAX_VERIFY_PER_SLICE` за слайс).
 
+    Сначала идут все должные проверки, кроме промежуточных (330...570 с), затем промежуточные -
+    всё в пределах `MAX_VERIFY_PER_SLICE` (ADR 0057, 0058, Н6).
     После каждой проверки продлевает аренду; `False` - аренда потеряна, слайс должен
     закончиться. Ошибки доступа (`ShopUnavailable`, 429) идут наверх.
     """
     worker = ctx.worker
     shop_id = ctx.shop.id
+    now = worker.clock()
     async with worker.database.tenant(ctx.tenant_id) as scope:
-        due = list(await scope.price_writes.due_for_verification(shop_id, worker.clock()))
-    for write in due[:MAX_VERIFY_PER_SLICE]:
+        due = list(await scope.price_writes.due_for_verification(shop_id, now))
+    first = [w for w in due if not _between_marks(w, now)]
+    between = [w for w in due if _between_marks(w, now)]
+    batch = (first + between)[:MAX_VERIFY_PER_SLICE]
+    for write in batch:
         await _verify_one(ctx, write)
         async with worker.database.tenant(ctx.tenant_id) as scope:
             until = worker.clock() + timedelta(seconds=LEASE_SECONDS)
@@ -314,6 +356,7 @@ class _Check:
     settled: bool
     defer: bool  # строки товара нет, ошибку не учитывать до последней проверки
     last: bool  # последняя проверка (600 <= t < 900)
+    milestone: bool  # отметка 300 или 600 с (до 600 с проверки идут раз в 30 с, ADR 0057)
     resets: tuple[str, ...]
     others: tuple[str, ...]
 
@@ -351,7 +394,8 @@ async def _verify_one(ctx: SliceContext, write: PriceWrite) -> None:
     expected = {city: int(price) for city, price in write.expected_prices.items()}
     client = worker.client
     with_stock = _has_counted_stock(snapshot)
-    settled = with_stock and elapsed >= PRICE_VERIFY_DEADLINE_SECONDS
+    milestone = _milestone(write, now)
+    settled = with_stock and milestone
     verdict = None
     try:
         verdict = await ctx.access.cabinet(
@@ -365,9 +409,7 @@ async def _verify_one(ctx: SliceContext, write: PriceWrite) -> None:
     gone = verdict is not None and not verdict.applied and verdict.listing is None
     last = elapsed >= PRICE_WRITE_HOLD_SECONDS  # последняя проверка выполнена
     off = False
-    if (
-        gone and elapsed >= PRICE_VERIFY_DEADLINE_SECONDS
-    ):  # чтение - только на проверках 300 и 600 с
+    if gone and milestone:  # чтение - только на отметках 300 и 600 с
         off = await read_off_sale(ctx, snapshot.state.sku) is True
     defer = (
         gone and not off and not last
@@ -380,7 +422,9 @@ async def _verify_one(ctx: SliceContext, write: PriceWrite) -> None:
         )
         if verdict.applied or anomalies_seen:
             resets, others = _split(snapshot, verdict)
-    check = _Check(write, verdict, now, elapsed, with_stock, settled, defer, last, resets, others)
+    check = _Check(
+        write, verdict, now, elapsed, with_stock, settled, defer, last, milestone, resets, others
+    )
     async with worker.database.tenant(ctx.tenant_id) as scope:
         if off:  # товар снят: запись закрыта без ошибки, В3 не приходит (Н6)
             await _close_off_sale(ctx, scope, check)
@@ -476,7 +520,11 @@ async def _close_final_error(ctx: SliceContext, scope: TenantScope, check: _Chec
 
 
 async def _close_pending(ctx: SliceContext, scope: TenantScope, check: _Check) -> None:
-    """Запись ещё ждёт: до 300 с, срок 300 с (без ошибки) или сбой последней проверки."""
+    """Запись ещё ждёт: до 300 с, срок 300 с (без ошибки) или сбой последней проверки.
+
+    Ветка `else` (после 300 с) срабатывает и на промежуточной проверке: пометка и сверка остатков
+    идут только на отметках, на промежуточной запись лишь получает следующий срок.
+    """
     write = check.write
     resets = check.resets
     fresh = await _lock_row(scope, write, product=bool(resets or check.others))
@@ -494,7 +542,8 @@ async def _close_pending(ctx: SliceContext, scope: TenantScope, check: _Check) -
             next_verify_at=_retry_last_check(write.sent_at, check.now),
         )
     else:
-        mark_deadline = not fresh.deadline_reported and not check.defer
+        # пометка и сверка остатков - только на отметках; промежуточная проверка их не пишет
+        mark_deadline = not fresh.deadline_reported and not check.defer and check.milestone
         resets = await _settled_anomalies(ctx, scope, check)
         await scope.price_writes.set_status(
             write.product_id,

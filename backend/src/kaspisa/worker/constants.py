@@ -34,7 +34,8 @@ CARD_WAIT_SECONDS = 900
 PERMANENT_REFUSAL_RETRY_SECONDS = 1800
 # Отметка «обработчик жив» (`shop.worker_seen_at`, уведомление Б3, ADR 0049): раз в минуту.
 HEARTBEAT_SECONDS = 60
-VERIFY_AFTER_DEADLINE_INTERVAL_SECONDS = 300
+# Запись, не проверявшаяся до этого срока, - простой обработчика (ADR 0053, 0057).
+EXPIRED_UNCHECKED_SECONDS = 900
 LOGIN_ERROR_LIMIT = 3
 # Ошибки записи цены (ADR 0053, 0054): после стольких итоговых ошибок подряд товар выключается;
 # магазин ими не останавливается.
@@ -69,6 +70,7 @@ __all__ = [
     "CATALOG_LOCK_TTL_SECONDS",
     "CATALOG_REFRESH_SECONDS",
     "CATALOG_RETRY_SECONDS",
+    "EXPIRED_UNCHECKED_SECONDS",
     "HEARTBEAT_SECONDS",
     "IDLE_SLEEP_SECONDS",
     "LEASE_SECONDS",
@@ -95,7 +97,6 @@ __all__ = [
     "UNBOUNDED_RECHECK_SECONDS",
     "UNEXPECTED_ERROR_PAUSE_SECONDS",
     "UNKNOWN_KEY_SKIP_SECONDS",
-    "VERIFY_AFTER_DEADLINE_INTERVAL_SECONDS",
     "WORKER_SLOTS",
     "WRITE_MAX_LIMITER_WAIT_SECONDS",
 ]

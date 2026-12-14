@@ -17,6 +17,7 @@ from worker_testing import (
     fetch,
     journal,
     listed_product,
+    not_applied,
     redis_client,
     redis_prefix,
     rig,
@@ -445,3 +446,95 @@ async def test_batch_of_gone_rows_reads_at_most_twice_per_write(
     for t in range(30, 901, 30):
         await _verify(p, t)
     assert 1 <= _reads(p) <= 10
+
+
+# --- этап 35 (ADR 0057): чтение `edit-price` только на отметках 300 и 600 с ---
+
+
+async def test_edit_price_is_read_only_at_300_and_600(
+    rig: Rig, redis_client: Redis, redis_prefix: str
+) -> None:
+    """Т4: проверки раз в 30 с, но `edit-price` читается только на отметках 300 и 600 с."""
+    p = await _sent(rig, redis_client, redis_prefix)
+    p.client.verify_results = [row_gone() for _ in range(20)]
+    p.client.availability_results = [True, True]
+    for t in range(30, 601, 30):
+        before = len(p.client.calls)
+        await _verify(p, t)
+        new = p.client.methods()[before:]
+        if t in (300, 600):
+            assert new == ["verify_price", "read_availability"], t
+        else:
+            assert new == ["verify_price"], t
+        assert _reads(p) == (0 if t < 300 else 1 if t < 600 else 2), t
+    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 1
+    assert [r[3:] for r in await journal(rig, p.shop.shop_id)] == [("unconfirmed", "not_confirmed")]
+    assert await _writes(rig, p) == [("expired", None)]
+
+
+@pytest.mark.parametrize("late_only", [True, False], ids=["late_300", "late_300_and_600"])
+async def test_late_first_check_after_300_reads_edit_price_once(
+    late_only: bool, rig: Rig, redis_client: Redis, redis_prefix: str
+) -> None:
+    """Т5: опоздавшая первая проверка после 300 с - отметка 300; промежуточная читать не будет."""
+    p = await _sent(rig, redis_client, redis_prefix)
+    p.client.verify_results = [row_gone() for _ in range(20)]
+    p.client.availability_results = [True, True]
+    if late_only:
+        for t in range(30, 271, 30):
+            await _verify(p, t)
+        assert _reads(p) == 0
+        await _verify(p, 350)
+        assert _reads(p) == 1
+        await _verify(p, 380)
+        assert _reads(p) == 1
+        await _verify(p, 600)
+        assert _reads(p) == 2
+    else:
+        await execute(rig, "UPDATE price_write SET next_verify_at=:n", n=at(300))
+        await _verify(p, 610)
+        assert _reads(p) == 1
+        assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 1
+        assert await _writes(rig, p) == [("expired", None)]
+
+
+@pytest.mark.parametrize("failure", [False, True], ids=["not_applied", "kaspi_error"])
+async def test_no_deadline_mark_between_marks(
+    failure: bool, rig: Rig, redis_client: Redis, redis_prefix: str
+) -> None:
+    """Т14: пометка «не подтверждена» ставится только на отметках, не на промежуточной проверке."""
+    from kaspisa.kaspi import KaspiTransportError
+
+    p = await _sent(rig, redis_client, redis_prefix)
+    p.client.verify_results = [*[not_applied() for _ in range(9)], row_gone()]
+    p.client.availability_results = [True]
+    for t in range(30, 301, 30):
+        await _verify(p, t)
+    unmarked = [(100, 94, "undercut_first", "unconfirmed", None)]
+    assert await journal(rig, p.shop.shop_id) == unmarked  # строка пропала: `defer`
+
+    async def reported() -> bool:
+        return bool((await fetch(rig, "SELECT deadline_reported FROM price_write"))[0][0])
+
+    assert await reported() is False
+    if failure:
+        p.client.verify_results = [KaspiTransportError("verify_price", "timeout")]
+    else:
+        p.client.verify_results = [not_applied()]
+    await _verify(p, 330)
+    assert await journal(rig, p.shop.shop_id) == unmarked
+    assert await reported() is False
+    assert (await _writes(rig, p))[0][1] == at(360)
+    p.client.verify_results = [not_applied() for _ in range(8)]
+    for t in range(360, 571, 30):
+        await _verify(p, t)
+    assert await journal(rig, p.shop.shop_id) == unmarked
+    assert await reported() is False
+    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 0
+    assert (await _writes(rig, p))[0][1] == at(600)
+    p.client.verify_results = [not_applied()]
+    await _verify(p, 600)
+    assert [r[3:] for r in await journal(rig, p.shop.shop_id)] == [("unconfirmed", "not_confirmed")]
+    assert await reported() is True
+    assert (await shop_row(rig, p.shop.shop_id))["write_streak"] == 1
+    assert await _writes(rig, p) == [("expired", None)]
