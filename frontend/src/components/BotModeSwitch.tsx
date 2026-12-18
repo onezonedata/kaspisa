@@ -74,6 +74,11 @@ export function BotModeSwitch({
     }
   }
 
+  let statusText = "";
+  if (pending !== null) statusText = t.ui.saving;
+  else if (status === "saved") statusText = t.ui.saved;
+  else if (status === "leftLive") statusText = t.ui.leftLiveNotice;
+
   return (
     <section className="card mode-switch" aria-labelledby="mode-title">
       <h2 id="mode-title">{t.ui.botModeLabel}</h2>
@@ -107,11 +112,12 @@ export function BotModeSwitch({
         ))}
       </div>
       {shop.city_id === null ? <small>{t.ui.modeCityMissing}</small> : null}
-      <ErrorMessage error={error} />
-      {cityError && shop.city_id === null ? <p role="alert" className="error">{t.ui.cityRequired}</p> : null}
-      {pending !== null ? <p role="status">{t.ui.saving}</p> : null}
-      {status === "saved" ? <p role="status">{t.ui.saved}</p> : null}
-      {status === "leftLive" ? <p role="status">{t.ui.leftLiveNotice}</p> : null}
+      {/* Слот резервирует строку: смена статуса не сдвигает блоки ниже. Узел статуса не пересоздаётся. */}
+      <div className="mode-status">
+        <p role="status">{statusText}</p>
+        <ErrorMessage error={error} />
+        {cityError && shop.city_id === null ? <p role="alert" className="error">{t.ui.cityRequired}</p> : null}
+      </div>
     </section>
   );
 }

@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { Activity } from "react";
+import { Activity, StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { t } from "@/i18n";
@@ -208,5 +208,82 @@ describe("ShopsPage (Т15–Т18)", () => {
     expect(await screen.findByRole("link", { name: "30000002" })).toBeInTheDocument();
     expect(screen.queryByLabelText(t.ui.kaspiPassword)).not.toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent(t.errors.shop_limit_reached);
+  });
+});
+
+describe("ShopsPage: ответ чужого показа не ставит checked", () => {
+  const two = [
+    makeShop({ id: "a", merchant_uid: "30000001" }),
+    makeShop({ id: "b", merchant_uid: "30000002" }),
+  ];
+
+  /** Запросы списка по порядку: первый отвечает сразу, остальные ждут `release[n]`. */
+  function holdAfterFirst() {
+    const release: Array<() => void> = [];
+    let calls = 0;
+    fetchMock.mockImplementation(async () => {
+      calls += 1;
+      if (calls > 1) await new Promise<void>((resolve) => release.push(resolve));
+      return jsonResponse(200, two);
+    });
+    return { release, calls: () => calls };
+  }
+  const page = (mode: "visible" | "hidden") => (
+    <Activity mode={mode}>
+      <ShopsPage />
+    </Activity>
+  );
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+
+  it("ответ, пришедший пока страница скрыта, не ставит checked", async () => {
+    const hold = holdAfterFirst();
+    const view = render(page("visible"));
+    expect(await screen.findByRole("link", { name: "30000002" })).toBeInTheDocument();
+
+    view.rerender(page("hidden"));
+    view.rerender(page("visible"));
+    await waitFor(() => expect(hold.calls()).toBe(2));
+    view.rerender(page("hidden"));
+    hold.release[0]();
+    await settle();
+    view.rerender(page("visible"));
+    await waitFor(() => expect(hold.calls()).toBe(3));
+
+    expect(screen.queryByRole("link", { name: "30000002" })).not.toBeInTheDocument();
+    expect(screen.getByText(t.ui.loading)).toBeInTheDocument();
+  });
+
+  it("ответ прошлого показа, пришедший после возврата, не ставит checked", async () => {
+    const hold = holdAfterFirst();
+    const view = render(page("visible"));
+    expect(await screen.findByRole("link", { name: "30000002" })).toBeInTheDocument();
+
+    view.rerender(page("hidden"));
+    view.rerender(page("visible"));
+    await waitFor(() => expect(hold.calls()).toBe(2));
+    view.rerender(page("hidden"));
+    view.rerender(page("visible"));
+    await waitFor(() => expect(hold.calls()).toBe(3));
+
+    hold.release[0]();
+    await settle();
+    expect(screen.queryByRole("link", { name: "30000002" })).not.toBeInTheDocument();
+    expect(screen.getByText(t.ui.loading)).toBeInTheDocument();
+
+    hold.release[1]();
+    expect(await screen.findByRole("link", { name: "30000002" })).toBeInTheDocument();
+  });
+
+  it("в StrictMode список двух магазинов виден после ответа", async () => {
+    // Эффекты в StrictMode срабатывают дважды: на каждый запрос нужен свой Response.
+    fetchMock.mockImplementation(async () => jsonResponse(200, two));
+    render(
+      <StrictMode>
+        <ShopsPage />
+      </StrictMode>,
+    );
+    expect(await screen.findByRole("link", { name: "30000001" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "30000002" })).toBeInTheDocument();
+    expect(screen.queryByText(t.ui.loading)).not.toBeInTheDocument();
   });
 });

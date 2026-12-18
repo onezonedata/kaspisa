@@ -218,6 +218,36 @@ describe("BotModeSwitch: отклик и сброс ошибки города (�
   });
 });
 
+describe("BotModeSwitch: постоянная строка статуса", () => {
+  it("строка статуса постоянна: тот же узел до выбора, во время запроса и после", async () => {
+    let finish: (r: Response) => void = () => {};
+    fetchMock.mockReturnValue(new Promise<Response>((r) => (finish = r)));
+    render(<Harness initial={shopIn("off")} />);
+    const node = screen.getByRole("status");
+    expect(node).toHaveTextContent("");
+    expect(node.textContent).toBe("");
+    pick("dry_run");
+    expect(screen.getByRole("status")).toBe(node);
+    expect(node).toHaveTextContent(t.ui.saving);
+    finish(jsonResponse(200, shopIn("dry_run")));
+    await vi.waitFor(() => expect(node).toHaveTextContent(t.ui.saved));
+    expect(screen.getByRole("status")).toBe(node);
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+  });
+
+  it("при ошибке статус пуст, ошибка — role=alert внутри строки статуса", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(500, { code: "internal_error" }));
+    const { container } = render(<Harness initial={shopIn("off")} />);
+    pick("dry_run");
+    const alert = await screen.findByRole("alert");
+    expect(screen.getByRole("status").textContent).toBe("");
+    const slot = container.querySelector(".mode-status");
+    expect(slot).not.toBeNull();
+    expect(slot).toContainElement(alert);
+    expect(slot).toContainElement(screen.getByRole("status"));
+  });
+});
+
 describe("BotModeSwitch: фокус и ошибки (Т48)", () => {
   it("после отмены confirm фокус на отмеченной радиокнопке прежнего режима", () => {
     vi.spyOn(window, "confirm").mockReturnValue(false);

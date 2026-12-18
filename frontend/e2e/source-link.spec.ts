@@ -5,7 +5,7 @@ import { t } from "../src/i18n";
 import { SOURCE_HREF } from "../src/lib/source";
 import { FakeApi } from "./fake-api";
 
-const HREF = "https://github.com/onezonedata/kaspisa/tree/v0.11.0";
+const HREF = "https://github.com/onezonedata/kaspisa/tree/v0.11.1";
 
 // Подвала нет (Н24): строка со ссылкой и версией — в карточке входа или внизу бокового меню.
 async function expectFooter(page: import("@playwright/test").Page) {
@@ -13,7 +13,7 @@ async function expectFooter(page: import("@playwright/test").Page) {
   await expect(link).toBeVisible();
   await expect(link).toHaveAttribute("href", SOURCE_HREF);
   await expect(link).toHaveAttribute("href", HREF);
-  await expect(page.locator(".source-link:visible")).toContainText("0.11.0");
+  await expect(page.locator(".source-link:visible")).toContainText("0.11.1");
   await expect(page.locator("footer")).toHaveCount(0);
 }
 

@@ -1480,9 +1480,25 @@ small {
   background: var(--success-bg);
 }
 
-.segmented[aria-disabled="true"] .segment {
+/* Строка статуса под переключателем: место под одну строку занято всегда, блоки ниже не прыгают.
+   Запасное `1.45em` равно line-height страницы и срабатывает там, где нет `1lh`. */
+.mode-status {
+  min-height: 1.45em;
+  min-height: 1lh;
+}
+
+.mode-status p {
+  margin: 0;
+}
+
+/* Сегмент в ожидании не тускнеет: его рамки остаются контрастными. */
+.segmented[aria-disabled="true"] .segment:not([data-pending]) {
   cursor: progress;
   opacity: 0.7;
+}
+
+.segmented[aria-disabled="true"] .segment[data-pending] {
+  cursor: progress;
 }
 
 /* Пояснение под полем формы магазина: видно сразу (Н22 ADR 0061). */
@@ -1491,8 +1507,16 @@ small {
   margin: 0 0 var(--space-2);
 }
 
-.segment[data-pending="true"] {
-  box-shadow: inset 0 0 0 2px var(--focus);
+/* Ожидание ответа: пунктир внутри сегмента. Фокус рисуется сплошным outline с `outline-offset: -2px`, то есть внутри
+   сегмента на 0–2 px от края, а пунктир лежит глубже, на 4–6 px, поэтому видны обе рамки.
+   Пунктир стоит на ::after, а не на outline: у рамки фокуса выше специфичность, и она перекрыла бы его. */
+.segment[data-pending="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border: 2px dashed var(--focus);
+  border-radius: calc(var(--radius-sm) - 2px);
+  pointer-events: none;
 }
 
 .sep {

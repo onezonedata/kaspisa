@@ -85,6 +85,10 @@ export class FakeApi {
   pendingWrites = new Map<number, PendingWrite>();
   /** Если задан, загрузка каталога ждёт его разрешения (тест держит ответ). */
   syncGate: Promise<void> | null = null;
+  /** Если задан, сохранение настроек магазина (PATCH /settings) ждёт его разрешения. */
+  settingsGate: Promise<void> | null = null;
+  /** Если true, сохранение настроек отвечает 500. */
+  settingsFail = false;
   /** Если задан, «Узнать цены» ждёт его разрешения. */
   priceReadGate: Promise<void> | null = null;
   /** Время последнего чтения цен по id товара (мс). */
@@ -259,11 +263,18 @@ export class FakeApi {
       const sent = route.request().postDataJSON() as Record<string, unknown>;
       // Сервер запрещает лишние поля (`extra="forbid"`): `below_min` убран на этапе 13.
       if ("below_min" in sent) return this.validation(route, ["body.below_min"]);
-      Object.assign(shop, sent as Partial<Shop>);
-      return json(route, 200, shop);
+      return this.settingsRoute(route, shop, sent);
     }
     return null;
   }
+  /** Сохранение настроек: ждёт `settingsGate`; при `settingsFail` отвечает 500, не меняя магазин. */
+  private async settingsRoute(route: Route, shop: Shop, sent: Record<string, unknown>) {
+    await (this.settingsGate ?? Promise.resolve());
+    if (this.settingsFail) return this.error(route, 500, "internal_error");
+    Object.assign(shop, sent as Partial<Shop>);
+    return json(route, 200, shop);
+  }
+
   /** Журнал: новые строки сверху, фильтр по товару, страницы без `total`. */
   private journalRoute(route: Route) {
     const url = new URL(route.request().url());

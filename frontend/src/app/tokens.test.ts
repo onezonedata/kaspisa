@@ -158,8 +158,17 @@ describe("токены дизайна (Т5)", () => {
       ["тёмная", darkAttr],
     ] as const) {
       const get = (name: string) => theme.get(name) ?? base.get(name) ?? "";
-      expect(contrast(get("--text-muted"), get("--surface-2"))).toBeGreaterThanOrEqual(3);
+      // Порог неактивной основной кнопки — 4,5:1 (ADR 0062); у других пар порог свой.
+      expect(contrast(get("--text-muted"), get("--surface-2"))).toBeGreaterThanOrEqual(4.5);
     }
+  });
+
+  it("моноширинный шрифт: за IBM Plex Mono идут Liberation Mono и Courier New, потом системные", () => {
+    // Запасной шрифт той же ширины знака (0,6 em), что и IBM Plex Mono: иначе числа в таблице сдвигаются,
+    // когда подгружается IBM Plex Mono. В образе Playwright под Linux `monospace` — другой шрифт, и сдвиг
+    // 0,0117 при пороге 0,01. Прогон e2e/layout-shift.spec.ts в `make test` не входит.
+    const families = (base.get("--font-mono") ?? "").split(",").map((f) => f.trim().replace(/^"|"$/g, ""));
+    expect(families.slice(0, 4)).toEqual(["IBM Plex Mono", "Liberation Mono", "Courier New", "ui-monospace"]);
   });
 
   it("каждый токен из color: в globals.css есть в перечне пар", () => {

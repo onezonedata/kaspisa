@@ -22,18 +22,28 @@ export function ShopsPage() {
   // Ответ этого показа страницы получен и разобран: до него прежние данные (при возврате через
   // Activity) не рисуются, иначе при одном магазине список мелькнёт перед переходом.
   const [checked, setChecked] = useState(false);
+  // Номер показа страницы: растёт и при показе, и при скрытии. Ответ, начатый при другом номере,
+  // принадлежит прошлому показу и ничего не делает: ни `checked`, ни перенаправления. Простой флаг
+  // «страница показана» не годится: после возврата он снова `true`, и ответ прошлого показа
+  // поставил бы `checked` с прежними данными.
+  const shown = useRef(0);
   useEffect(() => {
     fresh.current = true;
+    shown.current += 1;
     return () => {
       fresh.current = false;
+      shown.current += 1;
       setRedirecting(false);
       setChecked(false);
     };
   }, []);
 
-  // Эффект загрузки идёт после эффекта выше: признак `fresh` к первому запросу уже поставлен.
+  // Эффект загрузки (useLoad) идёт после эффекта выше: к первому запросу `fresh` поставлен, а номер
+  // показа уже увеличен. Если перенести этот эффект ниже useLoad, запрос запомнит номер прошлого показа.
   const load = useCallback(async () => {
+    const gen = shown.current;
     const shops = await listShops();
+    if (gen !== shown.current) return shops;
     if (fresh.current) {
       fresh.current = false;
       if (shops.length === 1) {
