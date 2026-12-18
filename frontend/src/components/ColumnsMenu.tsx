@@ -85,6 +85,7 @@ export function ColumnsMenu({
                 </label>
                 <button
                   type="button"
+                  className="btn"
                   ref={(node) => setButton(`${key}:up`, node)}
                   aria-label={fill(t.ui.columnUp, { name })}
                   aria-disabled={index === 0 ? "true" : undefined}
@@ -94,6 +95,7 @@ export function ColumnsMenu({
                 </button>
                 <button
                   type="button"
+                  className="btn"
                   ref={(node) => setButton(`${key}:down`, node)}
                   aria-label={fill(t.ui.columnDown, { name })}
                   aria-disabled={index === last ? "true" : undefined}
@@ -106,7 +108,7 @@ export function ColumnsMenu({
           })}
         </ul>
         <p className="hint">{t.ui.columnsPinnedHint}</p>
-        <button type="button" onClick={onReset}>
+        <button type="button" className="btn" onClick={onReset}>
           {t.ui.columnsReset}
         </button>
       </div>

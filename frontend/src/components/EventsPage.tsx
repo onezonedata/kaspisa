@@ -91,7 +91,7 @@ export function EventsPage() {
     () => listEvents({ kind: kind === "" ? undefined : kind, limit: PAGE + 1 }),
     [kind],
   );
-  const { data: first, error, loading, reload } = useLoad(load);
+  const { data: first, error, loading, loadedAt, reload } = useLoad(load);
   // Подгруженное привязано к данным первой страницы (`base`): любая замена первой страницы,
   // в том числе перечитывание при возврате на страницу, его сбрасывает (ADR 0046, П30).
   const [added, setAdded] = useState<{ base: OwnerEvent[]; rows: OwnerEvent[]; more: boolean } | null>(
@@ -142,7 +142,7 @@ export function EventsPage() {
   }
 
   return (
-    <main className="page">
+    <main className="page page-fill">
       <h1>{t.ui.eventsTitle}</h1>
       <nav>
         <Link href="/shops">{t.ui.eventsToShops}</Link>
@@ -153,6 +153,7 @@ export function EventsPage() {
           reload();
         }}
         busy={loading}
+        loadedAt={loadedAt}
       />
       <label>
         {t.ui.eventsKindLabel}
@@ -204,7 +205,7 @@ export function EventsPage() {
       ) : null}
       {events !== null && events.length > 0 ? <ErrorMessage error={moreError} /> : null}
       {events !== null && events.length > 0 && hasMore ? (
-        <button type="button" onClick={() => void loadMore()} disabled={moreBusy || loading}>
+        <button type="button" className="btn" onClick={() => void loadMore()} disabled={moreBusy || loading}>
           {moreBusy ? t.ui.eventsMoreBusy : t.ui.eventsMore}
         </button>
       ) : null}

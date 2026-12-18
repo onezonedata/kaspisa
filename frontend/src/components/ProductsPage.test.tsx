@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Shop } from "@/api/types";
@@ -6,6 +6,7 @@ import { fill, t } from "@/i18n";
 import { makeProduct, makeShop } from "@/test/fixtures";
 import { jsonResponse, stubFetch } from "@/test/http";
 import { ProductsPage } from "./ProductsPage";
+import { ProductsTable, trackedKey } from "./ProductsTable";
 import { ShellShopProvider } from "./shell-shop";
 
 const SHOP = makeProduct().shop_id;
@@ -24,6 +25,7 @@ const listCalls = () =>
 const summaryCalls = () => fetchMock.mock.calls.filter((c) => url(c).endsWith("/catalog-summary"));
 
 beforeEach(() => {
+  sessionStorage.clear();
   nav.query = "";
   summary = () => jsonResponse(200, { total: 1, tracked: 0 });
   fetchMock = stubFetch();
@@ -64,11 +66,173 @@ describe("ProductsPage: фильтр из адреса (Т30)", () => {
     expect(screen.getByLabelText(t.ui.filterTracked)).toHaveValue("true");
   });
 
-  it("без параметра — фильтр «Все», в запросе нет tracked", async () => {
+  it("без параметра — «Отслеживаются»: первый запрос с tracked=true, фильтр «Да»", async () => {
     renderPage(null);
     await screen.findByText("SKU-1");
-    expect(url(listCalls()[0])).not.toContain("tracked");
-    expect(screen.getByLabelText(t.ui.filterTracked)).toHaveValue("");
+    expect(listCalls()).toHaveLength(1);
+    expect(url(listCalls()[0])).toBe(`/api/shops/${SHOP}/products?tracked=true&limit=50&offset=0`);
+    expect(screen.getByLabelText(t.ui.filterTracked)).toHaveValue("true");
+  });
+});
+
+describe("ProductsPage: откат на «Все» и память вкладки (Т23–Т27)", () => {
+  const key = trackedKey(SHOP);
+  const empty = () => jsonResponse(200, { items: [], total: 0 });
+  const one = () => jsonResponse(200, { items: [makeProduct()], total: 1 });
+  const hasTracked = (address: string) => address.includes("tracked=");
+  /** Ответ списка по адресу запроса; остальные запросы — как в beforeEach. */
+  function answer(handler: (address: string) => Response | Promise<Response>) {
+    fetchMock.mockImplementation((input: unknown, init?: RequestInit) => {
+      const address = String(input);
+      if (address.endsWith("/catalog-summary")) return Promise.resolve(summary());
+      if (address === `/api/shops/${SHOP}`) return Promise.resolve(jsonResponse(200, makeShop({ id: SHOP })));
+      if (init?.method === "POST") return Promise.resolve(jsonResponse(500, {}));
+      return Promise.resolve(handler(address));
+    });
+  }
+  const filter = () => screen.getByLabelText(t.ui.filterTracked);
+
+  beforeEach(() => sessionStorage.clear());
+
+  it("Т23. пустой ответ на tracked=true — до второго ответа «Загрузка», затем «Все»; откат не запоминается", async () => {
+    let release!: (response: Response) => void;
+    const second = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    answer((address) => (hasTracked(address) ? empty() : second));
+    renderPage(null);
+    await waitFor(() => expect(listCalls()).toHaveLength(2));
+    expect(url(listCalls()[1])).toBe(`/api/shops/${SHOP}/products?limit=50&offset=0`);
+    expect(screen.getByText(t.ui.loading)).toBeInTheDocument();
+    expect(screen.queryByText(t.ui.noProducts)).toBeNull();
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(filter()).toHaveValue("");
+    release(one());
+    await screen.findByText("SKU-1");
+    expect(listCalls()).toHaveLength(2);
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("Т24. оба ответа пустые — «каталог пуст», запросов два", async () => {
+    answer(() => empty());
+    renderPage(null);
+    expect(await screen.findByText(t.ui.catalogEmpty)).toBeInTheDocument();
+    expect(listCalls()).toHaveLength(2);
+  });
+
+  it("Т25а. «Все», затем «Да» без товаров — «Нет товаров» без отката; выбор запомнен", async () => {
+    answer((address) => (address.includes("tracked=true") && listCalls().length > 1 ? empty() : one()));
+    renderPage(null);
+    await screen.findByText("SKU-1");
+    fireEvent.change(filter(), { target: { value: "" } });
+    await waitFor(() => expect(listCalls()).toHaveLength(2));
+    await screen.findByText("SKU-1");
+    fireEvent.change(filter(), { target: { value: "true" } });
+    expect(await screen.findByText(t.ui.noProducts)).toBeInTheDocument();
+    expect(filter()).toHaveValue("true");
+    expect(listCalls()).toHaveLength(3);
+    expect(listCalls().filter((c) => !hasTracked(url(c)))).toHaveLength(1);
+    expect(sessionStorage.getItem(key)).toBe("true");
+  });
+
+  it("Т25б. выбранное «Все» помнится при возврате: первый запрос без tracked", async () => {
+    answer(() => one());
+    const first = renderPage(null);
+    await screen.findByText("SKU-1");
+    fireEvent.change(filter(), { target: { value: "" } });
+    await waitFor(() => expect(sessionStorage.getItem(key)).toBe(""));
+    first.unmount();
+    fetchMock.mockClear();
+    renderPage(null);
+    await screen.findByText("SKU-1");
+    expect(listCalls()).toHaveLength(1);
+    expect(hasTracked(url(listCalls()[0]))).toBe(false);
+    expect(filter()).toHaveValue("");
+  });
+
+  it("Т25в. сохранённое «Да» с пустым ответом — «Нет товаров», отката нет", async () => {
+    sessionStorage.setItem(key, "true");
+    answer(() => empty());
+    renderPage(null);
+    expect(await screen.findByText(t.ui.noProducts)).toBeInTheDocument();
+    expect(filter()).toHaveValue("true");
+    expect(listCalls()).toHaveLength(1);
+  });
+
+  it("Т25г. испорченное сохранённое значение — как без него", async () => {
+    sessionStorage.setItem(key, "bad");
+    answer(() => one());
+    renderPage(null);
+    await screen.findByText("SKU-1");
+    expect(url(listCalls()[0])).toContain("tracked=true");
+    expect(filter()).toHaveValue("true");
+  });
+
+  it("Т25д. перечитка после загрузки каталога при выбранном пользователем «Да» не откатывает", async () => {
+    answer((address) => (address.includes("tracked=true") && listCalls().length > 1 ? empty() : one()));
+    const view = render(<ProductsTable shopId={SHOP} initialTracked="auto" reloadKey={0} />);
+    await screen.findByText("SKU-1");
+    fireEvent.change(filter(), { target: { value: "" } });
+    await waitFor(() => expect(listCalls()).toHaveLength(2));
+    fireEvent.change(filter(), { target: { value: "true" } });
+    expect(await screen.findByText(t.ui.noProducts)).toBeInTheDocument();
+    view.rerender(<ProductsTable shopId={SHOP} initialTracked="auto" reloadKey={1} />);
+    await waitFor(() => expect(listCalls()).toHaveLength(4));
+    expect(await screen.findByText(t.ui.noProducts)).toBeInTheDocument();
+    expect(filter()).toHaveValue("true");
+    expect(listCalls()).toHaveLength(4);
+  });
+
+  it("Т26. адрес: tracked=all, false, неизвестное значение; адрес важнее сохранённого и не пишется", async () => {
+    nav.query = "tracked=all";
+    answer(() => empty());
+    const all = renderPage(null);
+    await screen.findByText(t.ui.catalogEmpty);
+    expect(hasTracked(url(listCalls()[0]))).toBe(false);
+    expect(filter()).toHaveValue("");
+    expect(listCalls()).toHaveLength(1);
+    all.unmount();
+
+    fetchMock.mockClear();
+    nav.query = "tracked=false";
+    answer(() => one());
+    const no = renderPage(null);
+    await screen.findByText("SKU-1");
+    expect(url(listCalls()[0])).toContain("tracked=false");
+    no.unmount();
+
+    fetchMock.mockClear();
+    nav.query = "tracked=yes";
+    renderPage(null);
+    await screen.findByText("SKU-1");
+    expect(url(listCalls()[0])).toContain("tracked=true");
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("Т26. адрес важнее сохранённого выбора; значение из адреса не запоминается", async () => {
+    sessionStorage.setItem(key, "");
+    nav.query = "tracked=true";
+    answer(() => one());
+    renderPage(null);
+    await screen.findByText("SKU-1");
+    expect(url(listCalls()[0])).toContain("tracked=true");
+    expect(sessionStorage.getItem(key)).toBe("");
+  });
+
+  it("Т27. ошибка первого ответа не снимает откат: «Обновить» с пустым ответом даёт «Все»", async () => {
+    let calls = 0;
+    answer((address) => {
+      calls += 1;
+      if (calls === 1) return jsonResponse(500, {});
+      return hasTracked(address) ? empty() : one();
+    });
+    renderPage(null);
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(filter()).toHaveValue("true");
+    fireEvent.click(screen.getByRole("button", { name: t.ui.refresh }));
+    await screen.findByText("SKU-1");
+    expect(hasTracked(url(listCalls().at(-1)!))).toBe(false);
+    expect(filter()).toHaveValue("");
   });
 });
 
@@ -111,6 +275,32 @@ describe("ProductsPage: загрузка каталога над таблице�
     renderPage(shop);
     await screen.findByText("SKU-1");
     expect(screen.queryByRole("button", { name: t.ui.syncCatalog })).toBeNull();
+  });
+});
+
+describe("ProductsPage: крошки (Т17, Т18)", () => {
+  it("«Магазин» → «Товары»; ссылки «К странице магазина» нет", async () => {
+    renderPage(null);
+    const nav = screen.getByRole("navigation", { name: t.ui.crumbsLabel });
+    expect(within(nav).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      t.ui.shopTitle,
+      t.ui.productsTitle,
+    ]);
+    expect(within(nav).getAllByRole("listitem")[1]).toHaveAttribute("aria-current", "page");
+    await screen.findByText("SKU-1");
+    expect(screen.queryByRole("link", { name: t.ui.toShop })).toBeNull();
+  });
+
+  it("после ответа магазина первая крошка — «Магазин 30000001» со ссылкой на магазин", async () => {
+    const base = fetchMock.getMockImplementation() as (i: unknown, o?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation((input: unknown, init?: RequestInit) =>
+      String(input) === `/api/shops/${SHOP}`
+        ? Promise.resolve(jsonResponse(200, makeShop({ id: SHOP, merchant_uid: "30000001" })))
+        : base(input, init),
+    );
+    renderPage(null);
+    const link = await screen.findByRole("link", { name: fill(t.ui.crumbShop, { uid: "30000001" }) });
+    expect(link).toHaveAttribute("href", `/shops/${SHOP}`);
   });
 });
 

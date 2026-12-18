@@ -14,6 +14,7 @@ import type { ConnectResult, Shop } from "@/api/types";
 import { codeText, fill, formatDuration, t } from "@/i18n";
 import { BusyButton } from "./BusyButton";
 import { ErrorMessage } from "./ErrorMessage";
+import { StatusBadge } from "./StatusBadge";
 
 type Action = "start" | "restart" | "code" | "resend";
 
@@ -118,6 +119,7 @@ export function ConnectionPanel({ shop, onShop }: { shop: Shop; onShop: (shop: S
   const restartButton = (
     <BusyButton
       type="button"
+      className="btn"
       busy={busy === "restart"}
       busyText={t.ui.connecting}
       disabled={!idle || restartWait}
@@ -132,7 +134,16 @@ export function ConnectionPanel({ shop, onShop }: { shop: Shop; onShop: (shop: S
     <section className="card">
       <p>
         <strong>{codeText(t.connectionState, state)}</strong>
-        <span> {fill(t.ui.botModeStatus, { mode: t.botMode[shop.bot_mode] })}</span>
+        <span className="sep" aria-hidden="true">
+          {" · "}
+        </span>
+        {shop.halt_reason === null ? (
+          <StatusBadge status={`mode-${shop.bot_mode}`}>
+            {fill(t.ui.botModeStatus, { mode: t.botMode[shop.bot_mode] })}
+          </StatusBadge>
+        ) : (
+          <span>{fill(t.ui.botModeStatus, { mode: t.botMode[shop.bot_mode] })}</span>
+        )}
       </p>
       {state === "not_connected" ? <p>{t.ui.connectHint}</p> : null}
 
@@ -143,6 +154,7 @@ export function ConnectionPanel({ shop, onShop }: { shop: Shop; onShop: (shop: S
       {state === "not_connected" || state === "reauth_required" ? (
         <BusyButton
           type="button"
+          className="btn btn-primary"
           busy={busy === "start"}
           busyText={t.ui.connecting}
           disabled={!idle}
@@ -174,13 +186,14 @@ export function ConnectionPanel({ shop, onShop }: { shop: Shop; onShop: (shop: S
               />
             </label>
             {codeInvalid ? <p role="alert">{t.ui.codeFormat}</p> : null}
-            <BusyButton type="submit" busy={busy === "code"} busyText={t.ui.connecting} disabled={!idle}>
+            <BusyButton type="submit" className="btn btn-primary" busy={busy === "code"} busyText={t.ui.connecting} disabled={!idle}>
               {t.ui.sendCode}
             </BusyButton>
           </form>
           <div className="actions">
             <BusyButton
               type="button"
+              className="btn"
               busy={busy === "resend"}
               busyText={t.ui.connecting}
               disabled={!idle || left > 0}

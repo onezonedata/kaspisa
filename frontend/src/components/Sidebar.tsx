@@ -9,6 +9,7 @@ import { applySidebar, isSidebarCollapsed } from "@/lib/prefs";
 import { ErrorMessage } from "./ErrorMessage";
 import { Icon } from "./icons";
 import { activeNavId, navItemsFor } from "./nav";
+import { SourceLink } from "./SourceLink";
 import { ThemeToggle } from "./ThemeToggle";
 import type { ApiError } from "@/api/client";
 
@@ -23,6 +24,8 @@ interface SidebarProps {
   email: string;
   isAdmin: boolean;
   shop: Shop | null;
+  /** Список магазинов ещё не пришёл: на месте блока магазина стоит пустая заглушка той же высоты. */
+  shopPending?: boolean;
   pathname: string;
   leaving: boolean;
   leaveError: ApiError | null;
@@ -40,6 +43,7 @@ export function Sidebar({
   email,
   isAdmin,
   shop,
+  shopPending = false,
   pathname,
   leaving,
   leaveError,
@@ -79,6 +83,13 @@ export function Sidebar({
             <span className="mode-text">{state.text}</span>
           </span>
         </div>
+      ) : shopPending ? (
+        // Та же разметка без текста: неразрывные пробелы держат высоту строк, пока магазины грузятся.
+        <div className="side-shop" data-placeholder="" aria-hidden="true">
+          <span className="side-shop-title">{" "}</span>
+          <span className="side-shop-uid">{" "}</span>
+          <span className="side-shop-mode">{" "}</span>
+        </div>
       ) : null}
       <nav aria-label={t.ui.navLabel}>
         <ul className="side-nav">
@@ -117,6 +128,7 @@ export function Sidebar({
           <span className="nav-label">{t.ui.logoutAll}</span>
         </button>
         <ErrorMessage error={leaveError} />
+        <SourceLink inSidebar />
       </div>
     </>
   );

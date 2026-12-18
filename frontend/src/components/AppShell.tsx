@@ -11,7 +11,6 @@ import { ErrorMessage } from "./ErrorMessage";
 import { Icon } from "./icons";
 import { ShellShopProvider, ShellUserProvider, type ShellShop } from "./shell-shop";
 import { Sidebar, shopMode } from "./Sidebar";
-import { SourceFooter } from "./SourceFooter";
 import { UpdateBanner } from "./UpdateBanner";
 
 /** Каркас кабинета: проверяет вход через GET /api/auth/me, рисует боковое меню и содержимое. */
@@ -24,7 +23,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [leaving, setLeaving] = useState(false);
   const [leaveError, setLeaveError] = useState<ApiError | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [shops, setShops] = useState<Shop[] | null>(null);
+  // `undefined` — список ещё не пришёл (в меню стоит заглушка), `null` — ответ с ошибкой.
+  const [shops, setShops] = useState<Shop[] | null | undefined>(undefined);
   // Переход на другую страницу закрывает панель (состояние подстраивается во время показа).
   const [shownPath, setShownPath] = useState(pathname);
   if (shownPath !== pathname) {
@@ -65,8 +65,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const update = useCallback((shop: Shop) => {
     setShops((prev) => prev?.map((s) => (s.id === shop.id ? shop : s)) ?? prev);
   }, []);
-  const shop = shops !== null && shops.length === 1 ? shops[0] : null;
-  const shellShop = useMemo<ShellShop>(() => ({ shop, update }), [shop, update]);
+  const shop = shops && shops.length === 1 ? shops[0] : null;
+  const pending = shops === undefined;
+  const shellShop = useMemo<ShellShop>(() => ({ shop, pending, update }), [shop, pending, update]);
 
   const closeDrawer = useCallback((returnFocus: boolean) => {
     restoreFocus.current = returnFocus;
@@ -128,7 +129,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       return (
         <div>
           <ErrorMessage error={error} />
-          <button type="button" onClick={reload}>
+          <button type="button" className="btn" onClick={reload}>
             {t.ui.retry}
           </button>
         </div>
@@ -171,6 +172,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           email={user.email}
           isAdmin={user.is_admin}
           shop={shop}
+          shopPending={shops === undefined}
           pathname={pathname}
           leaving={leaving}
           leaveError={leaveError}
@@ -186,7 +188,6 @@ export function AppShell({ children }: { children: ReactNode }) {
         <ShellUserProvider isAdmin={user.is_admin}>
           <ShellShopProvider value={shellShop}>{children}</ShellShopProvider>
         </ShellUserProvider>
-        <SourceFooter />
       </div>
     </div>
   );

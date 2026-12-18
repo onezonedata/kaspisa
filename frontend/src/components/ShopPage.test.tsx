@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { t } from "@/i18n";
+import { fill, t } from "@/i18n";
 import { makeShop } from "@/test/fixtures";
 import { jsonResponse, type stubFetch } from "@/test/http";
 import { ShopPage } from "./ShopPage";
@@ -227,6 +227,18 @@ describe("ShopPage: каркас (Т19)", () => {
     expect(screen.getByRole("link", { name: t.ui.toJournal })).toHaveAttribute("href", journalHref);
   });
 
+  it("пока список магазинов каркаса не пришёл, ссылок нет: они не исчезнут и не сдвинут страницу (Н14)", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, makeShop({ connection_state: "connected" })));
+    render(
+      <ShellShopProvider value={{ shop: null, pending: true, update: vi.fn() }}>
+        <ShopPage />
+      </ShellShopProvider>,
+    );
+    await screen.findByText(t.connectionState.connected);
+    expect(screen.queryByRole("link", { name: t.ui.toProducts })).toBeNull();
+    expect(screen.queryByRole("link", { name: t.ui.toJournal })).toBeNull();
+  });
+
   it("при другом магазине в меню ссылки на товары и журнал есть", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, makeShop({ connection_state: "connected" })));
     render(
@@ -266,8 +278,8 @@ describe("ShopPage: каркас (Т19)", () => {
     );
     await screen.findByLabelText(t.botMode.dry_run);
     expect(update).toHaveBeenCalledWith(loaded);
+    // Режим сохраняется сразу при выборе, кнопка «Сохранить» формы не нужна.
     fireEvent.click(screen.getByLabelText(t.botMode.dry_run));
-    fireEvent.click(screen.getByRole("button", { name: t.ui.save }));
     await vi.waitFor(() =>
       expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ bot_mode: "dry_run" })),
     );
@@ -292,5 +304,166 @@ describe("ShopPage: удаление магазина только админи�
       </ShellUserProvider>,
     );
     expect(await screen.findByRole("button", { name: t.ui.deleteShop })).toBeInTheDocument();
+  });
+});
+
+describe("ShopPage: порядок блоков (Т3, Т14)", () => {
+  const follows = (a: Element, b: Element) =>
+    Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+  it("Т3: «Режим бота» — после баннеров, до подключения и «Правил цены»; радиокнопок режима в форме нет", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        200,
+        makeShop({ connection_state: "connected", server_dry_run: true, bot_mode: "dry_run", city_id: "750000000" }),
+      ),
+    );
+    render(<ShopPage />);
+    const group = await screen.findByRole("radiogroup", { name: t.ui.botModeLabel });
+    const banner = screen.getByText(t.ui.bannerServerDryRun);
+    const connection = screen.getByText(t.connectionState.connected);
+    const rules = screen.getByRole("heading", { name: t.ui.priceRulesTitle });
+    expect(follows(banner, group)).toBe(true);
+    expect(follows(group, connection)).toBe(true);
+    expect(follows(group, rules)).toBe(true);
+    const form = rules.closest("form") as HTMLFormElement;
+    expect(within(form).queryByRole("radio", { name: t.botMode.live })).toBeNull();
+    expect(within(group).getAllByRole("radio")).toHaveLength(3);
+  });
+
+  it("Т14: у администратора «Удалить магазин» в «Опасной зоне» — последней секции main", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, halted()));
+    render(
+      <ShellUserProvider isAdmin>
+        <ShopPage />
+      </ShellUserProvider>,
+    );
+    const button = await screen.findByRole("button", { name: t.ui.deleteShop });
+    const sections = Array.from(document.querySelectorAll("main section"));
+    const last = sections[sections.length - 1];
+    expect(last).toHaveClass("danger-zone");
+    expect(last).toContainElement(button);
+    expect(within(last as HTMLElement).getByRole("heading", { name: t.ui.dangerZoneTitle })).toBeInTheDocument();
+  });
+
+  it("Т14: у не-администратора секции «Опасная зона» нет", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, halted()));
+    render(
+      <ShellUserProvider isAdmin={false}>
+        <ShopPage />
+      </ShellUserProvider>,
+    );
+    await screen.findByText(t.connectionState.connected);
+    expect(screen.queryByRole("heading", { name: t.ui.dangerZoneTitle })).toBeNull();
+    expect(document.querySelector(".danger-zone")).toBeNull();
+  });
+});
+
+describe("ShopPage: режим и форма не мешают друг другу (Т10, Т49)", () => {
+  const base = () => makeShop({ city_id: "750000000", bot_mode: "off", default_step: 1 });
+  const stepField = () => screen.getByLabelText(t.ui.defaultStepLabel);
+  const save = () => screen.getByRole("button", { name: t.ui.save });
+
+  /** GET отвечает сразу; PATCH ждёт, пока тест не вызовет resolve. */
+  function pendingPatch(reply: () => unknown) {
+    let resolve: () => void = () => {};
+    const gate = new Promise<void>((r) => (resolve = r));
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) => {
+      if (init?.method === "PATCH") return gate.then(() => jsonResponse(200, reply()));
+      return Promise.resolve(jsonResponse(200, base()));
+    });
+    return resolve;
+  }
+  const patches = () =>
+    fetchMock.mock.calls.filter((c) => (c[1] as RequestInit | undefined)?.method === "PATCH");
+
+  it("Т10: набранный шаг переживает смену режима; «Сохранить» остаётся активной", async () => {
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) =>
+      Promise.resolve(
+        jsonResponse(200, init?.method === "PATCH" ? { ...base(), bot_mode: "dry_run" } : base()),
+      ),
+    );
+    render(<ShopPage />);
+    await screen.findByRole("radiogroup", { name: t.ui.botModeLabel });
+    fireEvent.change(stepField(), { target: { value: "7" } });
+    fireEvent.click(screen.getByRole("radio", { name: t.botMode.dry_run }));
+    await vi.waitFor(() => expect(screen.getByRole("radio", { name: t.botMode.dry_run })).toBeChecked());
+    expect(stepField()).toHaveValue("7");
+    expect(save()).toBeEnabled();
+    expect(screen.queryByText(t.ui.formServerChanged)).toBeNull();
+  });
+
+  it("Т49: пока идёт PATCH формы, выбор режима запроса не шлёт", async () => {
+    const resolve = pendingPatch(() => ({ ...base(), default_step: 5 }));
+    render(<ShopPage />);
+    await screen.findByRole("radiogroup", { name: t.ui.botModeLabel });
+    fireEvent.change(stepField(), { target: { value: "5" } });
+    fireEvent.click(save());
+    await vi.waitFor(() => expect(patches()).toHaveLength(1));
+    fireEvent.click(screen.getByRole("radio", { name: t.botMode.dry_run }));
+    expect(patches()).toHaveLength(1);
+    expect(screen.getByRole("radio", { name: t.botMode.off })).toBeChecked();
+    resolve();
+    await vi.waitFor(() => expect(save()).toBeDisabled());
+    // После ответа формы выбор снова работает.
+    fireEvent.click(screen.getByRole("radio", { name: t.botMode.dry_run }));
+    await vi.waitFor(() => expect(patches()).toHaveLength(2));
+  });
+
+  it("Т49: пока идёт PATCH режима, «Сохранить» формы неактивна", async () => {
+    const resolve = pendingPatch(() => ({ ...base(), bot_mode: "dry_run" }));
+    render(<ShopPage />);
+    await screen.findByRole("radiogroup", { name: t.ui.botModeLabel });
+    fireEvent.change(stepField(), { target: { value: "5" } });
+    expect(save()).toBeEnabled();
+    fireEvent.click(screen.getByRole("radio", { name: t.botMode.dry_run }));
+    await vi.waitFor(() => expect(patches()).toHaveLength(1));
+    expect(save()).toBeDisabled();
+    fireEvent.submit(save().closest("form") as HTMLFormElement);
+    expect(patches()).toHaveLength(1);
+    resolve();
+    await vi.waitFor(() => expect(save()).toBeEnabled());
+    expect(stepField()).toHaveValue("5");
+  });
+
+  it("Т49: после ответа режим на экране равен bot_mode из последнего принятого ответа", async () => {
+    // Сервер ответил другим режимом, чем выбран: на экране — режим из ответа.
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) =>
+      Promise.resolve(
+        jsonResponse(200, init?.method === "PATCH" ? { ...base(), bot_mode: "off" } : base()),
+      ),
+    );
+    render(<ShopPage />);
+    await screen.findByRole("radiogroup", { name: t.ui.botModeLabel });
+    fireEvent.click(screen.getByRole("radio", { name: t.botMode.dry_run }));
+    await vi.waitFor(() => expect(patches()).toHaveLength(1));
+    await vi.waitFor(() => expect(screen.getByText(t.ui.saved)).toBeInTheDocument());
+    expect(screen.getByRole("radio", { name: t.botMode.off })).toBeChecked();
+    expect(screen.getByRole("radio", { name: t.botMode.dry_run })).not.toBeChecked();
+  });
+});
+
+describe("ShopPage: шапка и крошки (Т17, Н25)", () => {
+  it("до ответа крошка «Магазин», заголовок «Настройки магазина»; после — «Магазин 30000001»", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, makeShop({ merchant_uid: "30000001" })));
+    render(<ShopPage />);
+    const nav = screen.getByRole("navigation", { name: t.ui.crumbsLabel });
+    expect(within(nav).getByText(t.ui.shopTitle)).toHaveAttribute("title", t.ui.shopTitle);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(t.ui.settingsTitle);
+    const uid = fill(t.ui.crumbShop, { uid: "30000001" });
+    expect(await within(nav).findByText(uid)).toBeInTheDocument();
+    const items = within(nav).getAllByRole("listitem");
+    expect(items).toHaveLength(1);
+    expect(items[0]).toHaveAttribute("aria-current", "page");
+    expect(within(nav).queryByRole("link")).toBeNull();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(t.ui.settingsTitle);
+  });
+
+  it("merchant_uid = null — крошка «Магазин»", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, makeShop({ merchant_uid: null })));
+    render(<ShopPage />);
+    await screen.findByText(t.connectionState.not_connected);
+    const nav = screen.getByRole("navigation", { name: t.ui.crumbsLabel });
+    expect(within(nav).getByRole("listitem")).toHaveTextContent(new RegExp(`^${t.ui.shopTitle}$`));
   });
 });

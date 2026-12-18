@@ -5,7 +5,7 @@ import { useCallback, useLayoutEffect, useState, type FormEvent, type ReactNode 
 
 import { listProducts, updateProduct, type ApiError } from "@/api/client";
 import type { Product } from "@/api/types";
-import { fill, refusalText, t } from "@/i18n";
+import { fill, t } from "@/i18n";
 import {
   COLUMNS_KEY,
   DEFAULT_PREFS,
@@ -14,25 +14,38 @@ import {
   type ColumnKey,
   type ColumnPrefs,
 } from "@/lib/columns";
-import { readPref, removePref, writePref } from "@/lib/prefs";
-import { boundPrice, checkNotice, checkTone, compactCheckNotice, countText, kaspiProductUrl, lastCheckText, priceText, trackedPosition } from "@/lib/product-view";
+import { formatPrice } from "@/lib/format";
+import { readPref, removePref, writePref, writeSession } from "@/lib/prefs";
+import { boundPrice, checkNotice, checkSummary, countText, kaspiProductUrl, lastCheckText, mayHaveOpenWrite, priceText, problemSummary, trackedPosition } from "@/lib/product-view";
+import { useAutoRefresh } from "@/lib/auto-refresh";
 import { useLoad } from "@/lib/use-load";
+import { useIsPhone } from "@/lib/use-phone";
 import { BulkBar } from "./BulkBar";
 import { ColumnsMenu } from "./ColumnsMenu";
 import { ErrorMessage } from "./ErrorMessage";
+import { EyeToggle } from "./EyeToggle";
 import { Icon } from "./icons";
 import { PriceRead } from "./PriceRead";
+import { ProductCards } from "./ProductCards";
 import { RefreshButton } from "./RefreshButton";
+import { StatusBadge } from "./StatusBadge";
+import { Tooltip } from "./Tooltip";
 
 const LIMIT = 50;
 
 interface ColumnDef {
   header: ReactNode;
   className?: string;
+  /** Закреплённый столбец: класс ставится и на заголовок, и на ячейки (смещения — в стилях). */
+  pin?: "pin-select" | "pin-product";
   cell: (p: Product) => ReactNode;
 }
 
 type Tri = "" | "true" | "false";
+/** Начальный фильтр «Отслеживается»: `"auto"` — «Да», а если отслеживаемых нет — один раз «Все». */
+export type InitialTracked = Tri | "auto";
+/** Ключ памяти вкладки: выбор пользователя в поле «Отслеживается» для магазина. */
+export const trackedKey = (shopId: string) => `kaspisa.productsTracked.${shopId}`;
 interface Filters {
   q: string;
   tracked: Tri;
@@ -71,7 +84,7 @@ export function ProductsTable({
   cityId,
 }: {
   shopId: string;
-  initialTracked?: Tri;
+  initialTracked?: InitialTracked;
   /**
    * Город сверки магазина для ссылки на сайт Kaspi: `null` — города нет (ссылка в Астану),
    * `undefined` — магазин ещё не загружен, ссылки нет (ADR 0052).
@@ -80,7 +93,12 @@ export function ProductsTable({
   /** Новый номер перечитывает список с текущим фильтром и страницей (после загрузки каталога). */
   reloadKey?: number;
 }) {
-  const [filters, setFilters] = useState<Filters>({ ...NO_FILTERS, tracked: initialTracked });
+  const [filters, setFilters] = useState<Filters>({
+    ...NO_FILTERS,
+    tracked: initialTracked === "auto" ? "true" : initialTracked,
+  });
+  // Пока true, фильтр «Отслеживается» не выбирал пользователь: пустой первый ответ откатывает его на «Все».
+  const [auto, setAuto] = useState(initialTracked === "auto");
   const [orderHint, setOrderHint] = useState(false);
   const [qInput, setQInput] = useState("");
   const [offset, setOffset] = useState(0);
@@ -90,6 +108,7 @@ export function ProductsTable({
   const [bulkMessage, setBulkMessage] = useState<string | null>(null);
   // Порядок и видимость столбцов — в браузере, одна настройка на все магазины (ADR 0052). Таблица и меню
   // выводятся только после загрузки данных в браузере, поэтому чтение хранилища не расходится с сервером.
+  const phone = useIsPhone();
   const [colPrefs, setColPrefs] = useState<ColumnPrefs>(() => parseColumnPrefs(readPref(COLUMNS_KEY)));
 
   const load = useCallback(
@@ -106,7 +125,7 @@ export function ProductsTable({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [shopId, filters, offset, reloadKey],
   );
-  const { data, error, loading, reload, setData } = useLoad(load);
+  const { data, error, loading, loadedAt, reload, setData } = useLoad(load);
 
   useLayoutEffect(
     () => () => {
@@ -116,8 +135,29 @@ export function ProductsTable({
     [],
   );
 
+  // Откат: ответ на «Да» без других фильтров пуст, пока выбор не сделал пользователь. Пока откат
+  // не выполнен, пустые данные не показываются: ни «Нет товаров», ни таблицы.
+  const fallback =
+    auto &&
+    data !== null &&
+    data.total === 0 &&
+    filters.tracked === "true" &&
+    filters.q === "" &&
+    filters.hasBounds === "" &&
+    filters.hasRefusal === "" &&
+    offset === 0;
+  useLayoutEffect(() => {
+    if (fallback) resetView({ ...filters, tracked: "" });
+    // Первый успешный ответ закрывает откат: дальше фильтр меняет только пользователь.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    else if (auto && data !== null) setAuto(false);
+    // resetView и filters читаются только при откате, он зависит от fallback.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fallback, auto, data]);
+
   // Выбор живёт в пределах страницы: смена поиска, фильтра и страницы его снимает.
   function resetView(next: Filters) {
+    setAuto(false);
     setFilters(next);
     setOffset(0);
     setSelected(new Set());
@@ -156,11 +196,28 @@ export function ProductsTable({
     }
   }
 
-  const items = data?.items ?? [];
-  const total = data?.total ?? 0;
+  // Во время отката данные считаются не пришедшими.
+  const shown = fallback ? null : data;
+  const items = shown?.items ?? [];
+  const total = shown?.total ?? 0;
   const filtered =
     filters.q !== "" || filters.tracked !== "" || filters.hasBounds !== "" || filters.hasRefusal !== "";
   const allSelected = items.length > 0 && items.every((p) => selected.has(p.id));
+  // Выбор показывается и уходит в действие только для товаров текущей страницы: после перечитывания
+  // отмеченный товар мог пропасть из списка, и действие не должно уйти на невидимую строку.
+  const selectedIds = items.filter((p) => selected.has(p.id)).map((p) => p.id);
+
+  // Список не отдаёт `pending_write`: признак — «цена отправлена, следующей проверки ещё не было» (Н16).
+  const refreshList = useCallback(() => {
+    setOrderHint(false);
+    reload();
+  }, [reload]);
+  const { restart } = useAutoRefresh({
+    active: items.some(mayHaveOpenWrite),
+    busy: loading || rowBusy.size > 0,
+    loadedAt,
+    refresh: refreshList,
+  });
 
   const toggleRow = (id: number, on: boolean) =>
     setSelected((prev) => {
@@ -170,9 +227,13 @@ export function ProductsTable({
       return next;
     });
 
+  // «Выбрать все на странице»: одно правило для шапки таблицы и карточек телефона.
+  const selectAll = (on: boolean) => setSelected(on ? new Set(items.map((p) => p.id)) : new Set());
+
   // Описание столбцов собирается здесь: ячейкам нужны выбор, переключатель отслеживания и город.
   const defs: Record<ColumnKey, ColumnDef> = {
     select: {
+      pin: "pin-select",
       header: (
         <>
           <span className="sr-only">{t.ui.colSelect}</span>
@@ -181,7 +242,7 @@ export function ProductsTable({
               type="checkbox"
               aria-label={t.ui.selectAll}
               checked={allSelected}
-              onChange={(e) => setSelected(e.target.checked ? new Set(items.map((p) => p.id)) : new Set())}
+              onChange={(e) => selectAll(e.target.checked)}
             />
           </label>
         </>
@@ -199,11 +260,14 @@ export function ProductsTable({
     },
     product: {
       header: t.ui.colProduct,
+      pin: "pin-product",
       className: "product-cell",
       cell: (p) => (
         <>
           <div className="product-title">
-            <Link href={`/shops/${shopId}/products/${p.id}`}>{p.title}</Link>
+            <Link href={`/shops/${shopId}/products/${p.id}`} title={p.title}>
+              {p.title}
+            </Link>
             {cityId === undefined ? (
               <span className="ext-link" aria-hidden="true">
                 <Icon name="externalLink" />
@@ -228,19 +292,7 @@ export function ProductsTable({
     track: {
       header: <span className="sr-only">{t.ui.colTrack}</span>,
       cell: (p) => (
-        <button
-          type="button"
-          role="switch"
-          className="eye-toggle"
-          aria-checked={p.tracked}
-          aria-label={fill(t.ui.trackToggle, { sku: p.sku })}
-          title={p.tracked ? t.ui.trackedOn : t.ui.trackedOff}
-          data-tone={p.tracked ? undefined : "untracked"}
-          disabled={rowBusy.has(p.id)}
-          onClick={() => void toggleTracked(p.id, p.tracked)}
-        >
-          <Icon name={p.tracked ? "eye" : "eyeOff"} />
-        </button>
+        <EyeToggle product={p} busy={rowBusy.has(p.id)} onToggle={(id, tracked) => void toggleTracked(id, tracked)} />
       ),
     },
     min: { header: t.ui.colMin, className: "num", cell: (p) => boundPrice(p.min_price) },
@@ -252,18 +304,23 @@ export function ProductsTable({
     firstPrice: { header: t.ui.colFirstPrice, className: "num", cell: (p) => priceText(p.first_place_price) },
     check: {
       header: t.ui.colCheck,
-      className: "text-cell",
+      className: "text-cell check-cell",
       cell: (p) => {
-        const tone = checkTone(p);
+        const summary = checkSummary(p);
         const notice = checkNotice(p);
-        const shortNotice = compactCheckNotice(p);
         const last = lastCheckText(p);
         return (
           <>
-            {tone === null ? null : (
-              <span data-tone={tone} title={shortNotice === notice ? undefined : (notice ?? undefined)}>
-                {shortNotice}
-              </span>
+            {summary === null || notice === null ? null : (
+              <Tooltip text={notice}>
+                <StatusBadge status={`check-${summary.tone}`}>{summary.text}</StatusBadge>
+                {summary.price !== null ? (
+                  <>
+                    {" "}
+                    <span className="num">{formatPrice(summary.price)}</span>
+                  </>
+                ) : null}
+              </Tooltip>
             )}
             {last === null ? null : <small> ({last})</small>}
           </>
@@ -290,9 +347,14 @@ export function ProductsTable({
     },
     problems: {
       header: t.ui.colRefusal,
-      className: "text-cell",
-      cell: (p) =>
-        p.refusal_reason === null ? null : <span data-tone="problem">{refusalText(p.refusal_reason)}</span>,
+      className: "text-cell problems-cell",
+      cell: (p) => {
+        const problem = problemSummary(p);
+        if (problem === null) return null;
+        const badge = <StatusBadge status="check-problem">{problem.short}</StatusBadge>;
+        // Подсказка нужна, только когда полный текст длиннее видимого (отказ с повтором).
+        return problem.full === problem.short ? badge : <Tooltip text={problem.full}>{badge}</Tooltip>;
+      },
     },
   };
   const columns = visibleColumns(colPrefs);
@@ -307,7 +369,7 @@ export function ProductsTable({
   }
 
   return (
-    <section>
+    <section className="fill">
       <div className="toolbar">
       <form className="toolbar-search" onSubmit={onSearch}>
         <label>
@@ -320,13 +382,16 @@ export function ProductsTable({
             onChange={(e) => setQInput(e.target.value)}
           />
         </label>
-        <button type="submit">{t.ui.searchAction}</button>
+        <button type="submit" className="btn">{t.ui.searchAction}</button>
       </form>
       <div className="toolbar-filters">
         <TriSelect
           label={t.ui.filterTracked}
           value={filters.tracked}
-          onChange={(v) => resetView({ ...filters, tracked: v })}
+          onChange={(v) => {
+            writeSession(trackedKey(shopId), v);
+            resetView({ ...filters, tracked: v });
+          }}
         />
         <TriSelect
           label={t.ui.filterHasBounds}
@@ -340,10 +405,11 @@ export function ProductsTable({
         />
         <RefreshButton
           onRefresh={() => {
-            setOrderHint(false);
-            reload();
+            restart();
+            refreshList();
           }}
           busy={loading}
+          loadedAt={loadedAt}
         />
       </div>
       </div>
@@ -352,12 +418,12 @@ export function ProductsTable({
       <ErrorMessage error={actionError} />
       {orderHint ? <p role="status">{t.ui.orderHint}</p> : null}
       {bulkMessage !== null ? <p role="status">{bulkMessage}</p> : null}
-      {data === null && loading ? <p>{t.ui.loading}</p> : null}
+      {(shown === null && loading) || fallback ? <p>{t.ui.loading}</p> : null}
 
-      {selected.size > 0 ? (
+      {selectedIds.length > 0 ? (
         <BulkBar
           shopId={shopId}
-          selectedIds={[...selected]}
+          selectedIds={selectedIds}
           onDone={(updated, skipped) => {
             setSelected(new Set());
             const done = fill(t.ui.bulkDone, { n: updated });
@@ -368,21 +434,37 @@ export function ProductsTable({
         />
       ) : null}
 
-      {data !== null && total === 0 && !filtered ? (
+      {shown !== null && total === 0 && !filtered ? (
         <p>
           <span>{t.ui.catalogEmpty}</span> <Link href={`/shops/${shopId}`}>{t.ui.toShop}</Link>
         </p>
       ) : null}
 
-      {data !== null && !(total === 0 && !filtered) ? (
+      {shown !== null && !(total === 0 && !filtered) ? (
         <>
+          {phone ? (
+            <ProductCards
+              shopId={shopId}
+              items={items}
+              selected={selected}
+              allSelected={allSelected}
+              onSelectAll={selectAll}
+              onSelect={toggleRow}
+              busy={rowBusy}
+              onToggleTracked={(id, tracked) => void toggleTracked(id, tracked)}
+            />
+          ) : (
+            <>
           <ColumnsMenu prefs={colPrefs} onChange={changeColumns} onReset={resetColumns} />
           <div className="table-scroll">
 <table className="data-table">
             <thead>
               <tr>
                 {columns.map((key) => (
-                  <th key={key} className={defs[key].className?.includes("num") ? "num" : undefined}>
+                  <th
+                    key={key}
+                    className={[defs[key].className?.includes("num") ? "num" : "", defs[key].pin ?? ""].join(" ").trim() || undefined}
+                  >
                     {defs[key].header}
                   </th>
                 ))}
@@ -392,7 +474,7 @@ export function ProductsTable({
               {items.map((p) => (
                 <tr key={p.id} data-selected={selected.has(p.id) ? "true" : undefined}>
                   {columns.map((key) => (
-                    <td key={key} className={defs[key].className}>
+                    <td key={key} className={[defs[key].className ?? "", defs[key].pin ?? ""].join(" ").trim() || undefined}>
                       {defs[key].cell(p)}
                     </td>
                   ))}
@@ -401,17 +483,20 @@ export function ProductsTable({
             </tbody>
           </table>
           </div>
+            </>
+          )}
           <div className="pager">
             <p>
               {total === 0 || items.length === 0
                 ? t.ui.noProducts
                 : fill(t.ui.pageRange, { a: offset + 1, b: offset + items.length, total })}
             </p>
-            <button type="button" disabled={offset === 0} onClick={() => goTo(Math.max(0, offset - LIMIT))}>
+            <button type="button" className="btn" disabled={offset === 0} onClick={() => goTo(Math.max(0, offset - LIMIT))}>
               {t.ui.pagePrev}
             </button>
             <button
               type="button"
+              className="btn"
               disabled={offset + LIMIT >= total}
               onClick={() => goTo(offset + LIMIT)}
             >

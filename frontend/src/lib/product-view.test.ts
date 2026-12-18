@@ -1,19 +1,98 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { fill, t } from "@/i18n";
-import { makeProduct } from "@/test/fixtures";
+import { makePendingWrite, makeProduct } from "@/test/fixtures";
 import { formatDateTime, formatPrice } from "./format";
 import {
   checkNotice,
+  checkSummary,
   checkTone,
-  compactCheckNotice,
   countText,
+  hasOpenWrite,
+  mayHaveOpenWrite,
+  OK_WRITES,
+  RETRY_WRITES,
+  WARN_WRITES,
   kaspiProductUrl,
   lastCheckText,
   placeText,
   priceText,
+  problemSummary,
   trackedPosition,
 } from "./product-view";
+
+describe("hasOpenWrite (Т32)", () => {
+  it("записи нет — false", () => {
+    expect(hasOpenWrite(makeProduct({ pending_write: null }))).toBe(false);
+  });
+
+  it.each([
+    ["sending", true],
+    ["receipt", true],
+    ["unknown", true],
+    ["confirmed", false],
+    ["expired", false],
+  ])("статус %s → %s", (status, expected) => {
+    expect(hasOpenWrite(makeProduct({ pending_write: makePendingWrite({ status }) }))).toBe(expected);
+  });
+});
+
+describe("mayHaveOpenWrite (Т33)", () => {
+  const withWrite = (decision_write: string | null) => makeProduct({ decision_write });
+
+  it.each(["sent", "unknown"])("decision_write %s → true", (value) => {
+    expect(mayHaveOpenWrite(withWrite(value))).toBe(true);
+  });
+
+  it.each(["dry_run", "same_price", "refused", "not_sent", null])("decision_write %s → false", (value) => {
+    expect(mayHaveOpenWrite(withWrite(value))).toBe(false);
+  });
+
+  it("pending_write receipt при decision_write null → true", () => {
+    expect(mayHaveOpenWrite(makeProduct({ pending_write: makePendingWrite({ status: "receipt" }) }))).toBe(true);
+  });
+
+  it("не зависит от часов: одинаково при сдвиге на ±15 мин", () => {
+    const product = makeProduct({ decision_write: "sent", last_checked_at: "2026-11-15T10:00:00Z" });
+    const results = [-15, 0, 15].map((minutes) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(Date.parse("2026-11-15T10:05:00Z") + minutes * 60_000);
+      try {
+        return mayHaveOpenWrite(product);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+    expect(results).toEqual([true, true, true]);
+  });
+});
+
+describe("problemSummary (Т19)", () => {
+  const summary = (refusal_reason: string | null) => problemSummary(makeProduct({ refusal_reason }));
+
+  it("нет отказа — null", () => {
+    expect(summary(null)).toBeNull();
+  });
+
+  it("отказ без повтора: короткий и полный текст совпадают", () => {
+    expect(summary("stock_counted")).toEqual({
+      short: t.refusal.stock_counted,
+      full: t.refusal.stock_counted,
+    });
+  });
+
+  it("отказ с повтором: короткий без пометки, полный с ней", () => {
+    expect(summary("permanent:stock_counted")).toEqual({
+      short: t.refusal.stock_counted,
+      full: `${t.refusal.stock_counted} ${t.refusal.permanentNote}`,
+    });
+  });
+
+  it("незнакомый код — «неизвестный код» с кодом в обоих текстах", () => {
+    const expected = `${t.common.unknownCode} (weird)`;
+    expect(summary("weird")).toEqual({ short: expected, full: expected });
+  });
+});
 
 describe("checkTone (Т21)", () => {
   const base = {
@@ -38,7 +117,11 @@ describe("checkTone (Т21)", () => {
     ["первое место", { position: 1 }, "first"],
     ["позиция неизвестна, больше 20", { position: null, position_over: 20 }, "neutral"],
     ["второе место", { position: 2 }, "neutral"],
-    ["запись выполнена на первом месте", { decision_write: "written", position: 1 }, "first"],
+    ["запись отправлена на первом месте", { decision_write: "sent", position: 1 }, "first"],
+    ["незнакомый код записи — не отправлено", { decision_write: "written", position: 1 }, "notsent"],
+    ["серьёзная причина важнее первого места", { decision_write: "quota", position: 1 }, "notsent"],
+    ["ожидание повтора важнее первого места", { decision_write: "hold", position: 1 }, "pending"],
+    ["итог неизвестен — ожидание", { decision_write: "unknown" }, "pending"],
     ["нет верхней границы при другом решении", { max_price: null }, "nobounds"],
   ] as const)("%s", (_name, over, expected) => {
     expect(checkTone(makeProduct({ ...base, ...over }))).toBe(expected);
@@ -54,24 +137,6 @@ describe("checkNotice (Т19)", () => {
       skipped_at: "2026-11-15T10:00:00Z",
     });
     expect(checkNotice(product)).toBeNull();
-  });
-
-  it("в таблице длинная подсказка noBounds заменяется короткой, остальное — как в карточке", () => {
-    const unbounded = makeProduct({ tracked: true, min_price: null, max_price: 2000 });
-    expect(compactCheckNotice(unbounded)).toBe(t.ui.noBoundsShort);
-    const decided = makeProduct({ tracked: true, min_price: null, decision_reason: "bounds_missing" });
-    expect(compactCheckNotice(decided)).toBe(t.ui.noBoundsShort);
-    const skipped = makeProduct({
-      tracked: true,
-      min_price: null,
-      skip_reason: "kaspi_error",
-      skipped_at: "2026-11-15T10:00:00Z",
-    });
-    expect(compactCheckNotice(skipped)).toBe(checkNotice(skipped));
-    const awaiting = makeProduct({ tracked: true, min_price: 1000, max_price: 2000 });
-    expect(compactCheckNotice(awaiting)).toBe(checkNotice(awaiting));
-    expect(compactCheckNotice(makeProduct({ tracked: false }))).toBeNull();
-    expect(t.ui.noBoundsShort.length).toBeLessThan(t.ui.noBounds.length);
   });
 
   it("отслеживается без нижней или верхней границы — noBounds", () => {
@@ -328,5 +393,145 @@ describe("kaspiProductUrl (Т20, ADR 0052)", () => {
     ["a/b", "1", "https://kaspi.kz/shop/p/-a%2Fb/?c=1"],
   ])("%s, город %j", (sku, city, url) => {
     expect(kaspiProductUrl(sku, city)).toBe(url);
+  });
+});
+
+describe("checkSummary (Т7)", () => {
+  const base = {
+    tracked: true,
+    min_price: 1000,
+    max_price: 2000,
+    decision_reason: "undercut_first",
+    decision_target_price: 1399,
+    position: 2,
+    decision_write: null,
+  } as const;
+
+  it.each([
+    ["не отслеживается", { tracked: false }, null],
+    [
+      "пропуск",
+      { skip_reason: "kaspi_error" },
+      { kind: "skipped", text: "Проверка пропущена", tone: "problem", price: null },
+    ],
+    [
+      "нет границ",
+      { min_price: null },
+      { kind: "noBounds", text: t.ui.noBoundsShort, tone: "nobounds", price: null },
+    ],
+    [
+      "нет границ, решение bounds_missing",
+      { min_price: null, decision_reason: "bounds_missing" },
+      { kind: "noBounds", text: t.ui.noBoundsShort, tone: "nobounds", price: null },
+    ],
+    [
+      "решения нет",
+      { decision_reason: null },
+      { kind: "awaiting", text: "Ожидает проверки", tone: "pending", price: null },
+    ],
+    [
+      "отказ на первом месте",
+      { decision_write: "refused", position: 1 },
+      { kind: "refused", text: "Kaspi отказал", tone: "problem", price: 1399 },
+    ],
+    [
+      "лимит записей на первом месте",
+      { decision_write: "quota", position: 1 },
+      { kind: "notSent", text: "Не отправлено", tone: "notsent", price: 1399 },
+    ],
+    [
+      "незнакомый код",
+      { decision_write: "weird" },
+      { kind: "notSent", text: "Не отправлено", tone: "notsent", price: 1399 },
+    ],
+    [
+      "итог неизвестен",
+      { decision_write: "unknown", position: 1 },
+      { kind: "unknown", text: "Итог неизвестен", tone: "pending", price: 1399 },
+    ],
+    [
+      "ждёт повтора",
+      { decision_write: "hold" },
+      { kind: "retry", text: "Ждёт повтора", tone: "pending", price: 1399 },
+    ],
+    [
+      "отправлено на первом месте",
+      { decision_write: "sent", position: 1 },
+      { kind: "first", text: "1-е место", tone: "first", price: 1399 },
+    ],
+    [
+      "цена не меняется",
+      { decision_write: null },
+      { kind: "noChange", text: "Цена не меняется", tone: "neutral", price: 1399 },
+    ],
+    [
+      "цена не меняется, цели нет",
+      { decision_write: null, decision_target_price: null },
+      { kind: "noChange", text: "Цена не меняется", tone: "neutral", price: null },
+    ],
+    [
+      "цена уже такая",
+      { decision_write: "same_price" },
+      { kind: "samePrice", text: "Цена уже такая", tone: "neutral", price: 1399 },
+    ],
+    [
+      "отправлено",
+      { decision_write: "sent" },
+      { kind: "sent", text: "Отправлено", tone: "neutral", price: 1399 },
+    ],
+    [
+      "без записи",
+      { decision_write: "dry_run" },
+      { kind: "dryRun", text: "Без записи", tone: "neutral", price: 1399 },
+    ],
+  ] as const)("%s", (_name, over, expected) => {
+    expect(checkSummary(makeProduct({ ...base, ...over }))).toEqual(expected);
+  });
+});
+
+describe("checkSummary: инварианты (Т8)", () => {
+  const writes = [...Object.keys(t.write), "weird"];
+
+  it("свойства на всех сочетаниях", () => {
+    let count = 0;
+    for (const tracked of [true, false])
+      for (const skip_reason of [null, "kaspi_error"])
+        for (const min_price of [null, 1000])
+          for (const decision_reason of [null, "undercut_first", "bounds_missing"])
+            for (const decision_write of [null, ...writes])
+              for (const position of [null, 1, 2]) {
+                const p = makeProduct({
+                  tracked,
+                  skip_reason,
+                  skipped_at: skip_reason === null ? null : "2026-11-15T10:00:00Z",
+                  min_price,
+                  max_price: 2000,
+                  decision_reason,
+                  decision_write,
+                  position,
+                });
+                const summary = checkSummary(p);
+                expect(summary?.tone ?? null).toBe(checkTone(p));
+                expect(summary === null).toBe(checkNotice(p) === null);
+                if (summary !== null) {
+                  expect(summary.text.length).toBeGreaterThan(0);
+                  expect(summary.text.length).toBeLessThanOrEqual(20);
+                }
+                count++;
+              }
+    expect(count).toBe(2 * 2 * 2 * 3 * (writes.length + 1) * 3);
+  });
+
+  it("каждый код записи входит ровно в одну группу", () => {
+    expect(Object.keys(t.write)).toHaveLength(19);
+    for (const code of Object.keys(t.write)) {
+      const groups = [
+        code === "refused",
+        WARN_WRITES.includes(code),
+        RETRY_WRITES.includes(code),
+        OK_WRITES.includes(code),
+      ].filter(Boolean);
+      expect(groups, code).toHaveLength(1);
+    }
   });
 });

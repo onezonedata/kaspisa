@@ -1,6 +1,8 @@
 import type { PendingWrite } from "@/api/types";
 import { codeText, fill, t } from "@/i18n";
 import { formatDateTime, formatPrice } from "@/lib/format";
+import { pendingStatus } from "@/lib/status-badge";
+import { StatusBadge } from "./StatusBadge";
 
 /** Цены записи: одна, если у всех городов равны, иначе «город: цена». */
 function pricesText(prices: PendingWrite["prices"]): string {
@@ -18,7 +20,11 @@ export function PendingWriteNotice({ pending }: { pending: PendingWrite | null }
       <h2>{t.ui.pendingTitle}</h2>
       <p>{fill(t.ui.pendingSent, { prices: pricesText(pending.prices) })}</p>
       <p>
-        {t.ui.pendingStatus}: {codeText(t.pendingStatus, pending.status)}; {t.ui.pendingSentAt}{" "}
+        {t.ui.pendingStatus}:{" "}
+        <StatusBadge status={`write-${pendingStatus(pending.status)}`}>
+          {codeText(t.pendingStatus, pending.status)}
+        </StatusBadge>
+        ; {t.ui.pendingSentAt}{" "}
         {formatDateTime(pending.sent_at)}; {t.ui.pendingHoldUntil}{" "}
         {formatDateTime(pending.hold_until)}
       </p>

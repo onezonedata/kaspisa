@@ -1,15 +1,10 @@
-import { t } from "@/i18n";
+import { AuthFrame } from "@/components/AuthFrame";
 import { LoginForm } from "@/components/LoginForm";
-import { SourceFooter } from "@/components/SourceFooter";
 
 export default function Page() {
   return (
-    <>
-      <main className="auth">
-        <p className="auth-brand">{t.ui.appName}</p>
-        <LoginForm />
-      </main>
-      <SourceFooter />
-    </>
+    <AuthFrame>
+      <LoginForm />
+    </AuthFrame>
   );
 }

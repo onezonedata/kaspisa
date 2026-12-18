@@ -9,8 +9,10 @@ import {
   currentTheme,
   isSidebarCollapsed,
   readPref,
+  readSession,
   removePref,
   writePref,
+  writeSession,
 } from "./prefs";
 
 const root = () => document.documentElement;
@@ -138,6 +140,32 @@ describe("тема и меню (Т4)", () => {
     });
     expect(() => applySidebar(true)).not.toThrow();
     expect(root().dataset.sidebar).toBe("collapsed");
+  });
+});
+
+describe("readSession и writeSession: память вкладки", () => {
+  beforeEach(() => sessionStorage.clear());
+
+  it("пишет в sessionStorage, а не в localStorage, и читает обратно", () => {
+    expect(writeSession("k", "true")).toBe(true);
+    expect(readSession("k")).toBe("true");
+    expect(sessionStorage.getItem("k")).toBe("true");
+    expect(localStorage.getItem("k")).toBeNull();
+  });
+
+  it("нет значения — null", () => {
+    expect(readSession("none")).toBeNull();
+  });
+
+  it("при ошибке хранилища: чтение — null, запись — false, без исключения", () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("denied");
+    });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("denied");
+    });
+    expect(readSession("k")).toBeNull();
+    expect(writeSession("k", "v")).toBe(false);
   });
 });
 

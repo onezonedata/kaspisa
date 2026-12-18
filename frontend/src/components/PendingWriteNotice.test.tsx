@@ -65,3 +65,20 @@ describe("PendingWriteNotice (Т37)", () => {
     expect(text).toContain("b");
   });
 });
+
+describe("PendingWriteNotice: плашка статуса (Т12)", () => {
+  it.each([
+    ["sending", "write-pending"],
+    ["receipt", "write-pending"],
+    ["unknown", "write-pending"],
+    ["confirmed", "write-applied"],
+    ["expired", "write-unconfirmed"],
+  ] as const)("статус %s → %s", (status, badge) => {
+    const { container } = render(<PendingWriteNotice pending={makePendingWrite({ status })} />);
+    const el = container.querySelector(".status-badge")!;
+    expect(el).toHaveAttribute("data-status", badge);
+    expect(el).toHaveTextContent(t.pendingStatus[status]);
+    expect(container.textContent).toContain(`${t.ui.pendingStatus}:`);
+    expect(container.textContent).toContain(t.ui.pendingSentAt);
+  });
+});

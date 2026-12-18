@@ -9,7 +9,7 @@ interface Props extends ButtonHTMLAttributes<HTMLButtonElement> {
 /** Кнопка отправки: на время запроса заблокирована и показывает текст ожидания. */
 export function BusyButton({ busy, busyText, children, disabled, ...rest }: Props) {
   return (
-    <button {...rest} disabled={busy || disabled}>
+    <button {...rest} disabled={busy || disabled} aria-busy={busy || undefined}>
       {busy ? busyText : children}
     </button>
   );

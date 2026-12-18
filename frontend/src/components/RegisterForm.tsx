@@ -79,7 +79,7 @@ export function RegisterForm() {
       </label>
       {passwordError && <p className="error">{t.ui.passwordTooShort}</p>}
       <ErrorMessage error={error} />
-      <BusyButton type="submit" busy={busy} busyText={t.ui.registering}>
+      <BusyButton type="submit" className="btn btn-primary" busy={busy} busyText={t.ui.registering}>
         {t.ui.registerAction}
       </BusyButton>
       <p>

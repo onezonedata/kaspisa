@@ -28,9 +28,11 @@ export function DeleteShopButton({ shopId }: { shopId: string }) {
   }
 
   return (
-    <section className="card">
+    <section className="card danger-zone" aria-labelledby="danger-title">
+      <h2 id="danger-title">{t.ui.dangerZoneTitle}</h2>
+      <p>{t.ui.dangerZoneHint}</p>
       <ErrorMessage error={error} />
-      <BusyButton className="btn-danger" type="button" busy={busy} busyText={t.ui.deleting} onClick={onClick}>
+      <BusyButton className="btn btn-danger" type="button" busy={busy} busyText={t.ui.deleting} onClick={onClick}>
         {t.ui.deleteShop}
       </BusyButton>
     </section>

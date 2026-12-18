@@ -10,6 +10,6 @@ describe("страница 404 (AGPL §13)", () => {
     render(<NotFound />);
     expect(screen.getByRole("link", { name: t.ui.sourceCode })).toHaveAttribute("href", SOURCE_HREF);
     expect(screen.getByRole("heading", { name: t.ui.notFoundTitle })).toBeInTheDocument();
-    expect(screen.getAllByRole("contentinfo")).toHaveLength(1);
+    expect(screen.queryByRole("contentinfo")).toBeNull();
   });
 });

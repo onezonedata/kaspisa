@@ -1,23 +1,34 @@
 "use client";
 
-import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { useCallback, useState } from "react";
 
 import { getCatalogSummary, getShop } from "@/api/client";
 import type { Shop } from "@/api/types";
 import { fill, t } from "@/i18n";
+import { readSession } from "@/lib/prefs";
 import { useLoad } from "@/lib/use-load";
-import { CatalogSync } from "./CatalogSync";
-import { ProductsTable } from "./ProductsTable";
+import { shopCrumb } from "./Breadcrumbs";
+import { CatalogSync, CatalogSyncReserve } from "./CatalogSync";
+import { PageHeader } from "./PageHeader";
+import { ProductsTable, trackedKey, type InitialTracked } from "./ProductsTable";
 import { useShellShop } from "./shell-shop";
+
+function initialTrackedFilter(param: string | null, shopId: string): InitialTracked {
+  if (param === "true" || param === "false") return param;
+  if (param === "all") return "";
+  const saved = readSession(trackedKey(shopId));
+  if (saved === "" || saved === "true" || saved === "false") return saved;
+  return "auto";
+}
 
 export function ProductsPage() {
   const { shopId } = useParams<{ shopId: string }>();
-  // Начальный фильтр берётся из адреса (?tracked=true|false); обратно в адрес он не пишется.
+  // Начальный фильтр: адрес (?tracked=true|false|all), затем выбор, который помнит вкладка, затем
+  // «Отслеживаются» с откатом на «Все». Обратно в адрес фильтр не пишется.
   const tracked = useSearchParams().get("tracked");
-  const initialTracked = tracked === "true" || tracked === "false" ? tracked : "";
-  const { shop, update } = useShellShop();
+  const initialTracked = initialTrackedFilter(tracked, shopId);
+  const { shop, pending, update } = useShellShop();
   const ownShop = shop !== null && shop.id === shopId ? shop : null;
   // Номер загрузки каталога: новый номер перечитывает список и счётчик.
   const [syncVersion, setSyncVersion] = useState(0);
@@ -48,18 +59,24 @@ export function ProductsPage() {
         : fill(t.ui.trackedCount, { n: summary.tracked ?? 0 });
 
   return (
-    <main>
-      <div className="page-head">
-        <h1>{t.ui.productsTitle}</h1>
-        {counter === null ? null : <span className="count">{counter}</span>}
-        {summary?.off_sale ? (
-          <span className="count">{fill(t.ui.offSaleCount, { n: summary.off_sale })}</span>
-        ) : null}
-        {ownShop === null ? null : <CatalogSync shop={ownShop} onShop={onSynced} />}
-      </div>
-      <nav>
-        <Link href={`/shops/${shopId}`}>{t.ui.toShop}</Link>
-      </nav>
+    <main className="page-fill">
+      <PageHeader
+        crumbs={[shopCrumb(cityShop, shopId), { label: t.ui.productsTitle }]}
+        title={t.ui.productsTitle}
+        titleExtra={
+          <>
+            {counter === null ? null : <span className="count">{counter}</span>}
+            {summary?.off_sale ? (
+              <span className="count">{fill(t.ui.offSaleCount, { n: summary.off_sale })}</span>
+            ) : null}
+            {ownShop !== null ? (
+              <CatalogSync shop={ownShop} onShop={onSynced} />
+            ) : pending ? (
+              <CatalogSyncReserve />
+            ) : null}
+          </>
+        }
+      />
       <ProductsTable
         shopId={shopId}
         initialTracked={initialTracked}

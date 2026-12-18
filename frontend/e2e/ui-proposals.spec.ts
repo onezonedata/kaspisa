@@ -72,7 +72,7 @@ test("Т41: список и карточка — ссылка на Kaspi, «Пр
 
 test("Т43: глаз переключает отслеживание и сохраняется после перезагрузки", async ({ page, baseURL }) => {
   const { fake, shopId } = await cabinet(page, baseURL);
-  await page.goto(`/shops/${shopId}/products`);
+  await page.goto(`/shops/${shopId}/products?tracked=all`);
   const eye = () => page.getByRole("switch", { name: fill(t.ui.trackToggle, { sku: "DEMO-001" }) });
 
   await expect(eye()).toHaveAttribute("aria-checked", "true");

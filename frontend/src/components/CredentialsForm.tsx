@@ -53,7 +53,7 @@ export function CredentialsForm({ shop, onShop }: { shop: Shop; onShop: (shop: S
   if (!open) {
     return (
       <section className="card">
-        <button type="button" onClick={() => setOpen(true)}>
+        <button type="button" className="btn" onClick={() => setOpen(true)}>
           {t.ui.changeCredentials}
         </button>
       </section>
@@ -89,7 +89,7 @@ export function CredentialsForm({ shop, onShop }: { shop: Shop; onShop: (shop: S
         {invalid ? <p role="alert">{t.ui.credentialsInvalid}</p> : null}
         <ErrorMessage error={error} />
         {saved ? <p role="status">{t.ui.credentialsSaved}</p> : null}
-        <BusyButton type="submit" busy={busy} busyText={t.ui.credentialsSaving}>
+        <BusyButton type="submit" className="btn btn-primary" busy={busy} busyText={t.ui.credentialsSaving}>
           {t.ui.credentialsSave}
         </BusyButton>
       </form>

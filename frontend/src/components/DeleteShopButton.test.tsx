@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { t } from "@/i18n";
@@ -19,6 +19,17 @@ afterEach(() => {
 });
 
 const click = () => fireEvent.click(screen.getByRole("button", { name: t.ui.deleteShop }));
+
+describe("DeleteShopButton: опасная зона (Н4)", () => {
+  it("кнопка лежит в секции «Опасная зона» с пояснением", () => {
+    render(<DeleteShopButton shopId="s1" />);
+    const section = screen.getByRole("region", { name: t.ui.dangerZoneTitle });
+    expect(section).toHaveClass("danger-zone");
+    expect(section).toHaveTextContent(t.ui.dangerZoneHint);
+    expect(screen.getByRole("heading", { name: t.ui.dangerZoneTitle, level: 2 })).toBeInTheDocument();
+    expect(within(section).getByRole("button", { name: t.ui.deleteShop })).toBeInTheDocument();
+  });
+});
 
 describe("DeleteShopButton (Т27)", () => {
   it("отказ в подтверждении — запроса нет", () => {

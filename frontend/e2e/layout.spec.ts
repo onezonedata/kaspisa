@@ -272,24 +272,42 @@ test.describe("компьютер", () => {
     expect(widths.length).toBeGreaterThan(0);
     for (const w of widths) expect(w).toBeLessThanOrEqual(400);
     await expect(noBounds).toHaveText(t.ui.noBoundsShort);
-    await expect(noBounds).toHaveAttribute("title", /границы цены не заданы/i);
+    await expect(
+      page.locator("td.text-cell .tip-trigger:has([data-tone='nobounds'])").first(),
+    ).toHaveAccessibleDescription(/границы цены не заданы/i);
     const lines = await noBounds.evaluate((el) => el.getClientRects().length);
     expect(lines).toBe(1);
   });
 
-  // Т40. Меню во всю высоту, подвал правее него.
+  // Т40. Меню во всю высоту; подвала нет, ссылка на исходный код — внизу меню (Н24).
   test("меню во всю высоту", async ({ page, baseURL }) => {
     const fake = await startFake(page, baseURL);
     const shopId = seedCabinet(fake, 50);
     await page.goto(`/shops/${shopId}/products`);
     await expect(page.getByRole("row").nth(1)).toBeVisible();
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-    const source = page.getByRole("link", { name: t.ui.sourceCode });
+    const sidebar = page.locator("#app-sidebar");
+    const source = sidebar.getByRole("link", { name: t.ui.sourceCode });
     await expect(source).toBeVisible();
-    const sidebar = (await page.locator("#app-sidebar").boundingBox())!;
-    const footer = (await page.locator("footer:visible").boundingBox())!;
-    expect(footer.x).toBeGreaterThanOrEqual(sidebar.x + sidebar.width);
-    expect(sidebar.y + sidebar.height).toBeGreaterThanOrEqual(footer.y + footer.height - 1);
+    await expect(page.locator("footer")).toHaveCount(0);
+    const side = (await sidebar.boundingBox())!;
+    const link = (await source.boundingBox())!;
+    const height = page.viewportSize()!.height;
+    // Ссылка внутри меню и в пределах окна после прокрутки до конца длинной страницы.
+    expect(link.x + link.width).toBeLessThanOrEqual(side.x + side.width);
+    expect(link.y).toBeGreaterThanOrEqual(0);
+    expect(link.y + link.height).toBeLessThanOrEqual(height);
+  });
+
+  // Н24: в свёрнутом меню ссылка остаётся видна значком.
+  test("свёрнутое меню: ссылка на исходный код видна", async ({ page, baseURL }) => {
+    const fake = await startFake(page, baseURL);
+    const shopId = seedCabinet(fake);
+    await page.goto(`/shops/${shopId}/products`);
+    await page.getByRole("button", { name: t.ui.sidebarCollapse }).click();
+    const source = page.locator("#app-sidebar").getByRole("link", { name: t.ui.sourceCode });
+    await expect(source).toBeVisible();
+    expect((await source.boundingBox())!.width).toBeGreaterThanOrEqual(24);
   });
 
   // Т30. Видимый фокус с клавиатуры.
@@ -402,13 +420,10 @@ test.describe("телефон", () => {
     const shopId = seedCabinet(fake, 50);
 
     await page.goto(`/shops/${shopId}/products`);
-    await expect(page.getByRole("row").nth(1)).toBeVisible();
+    // Т34. На телефоне вместо таблицы карточки: страница не прокручивается вбок.
+    await expect(page.locator(".product-card").first()).toBeVisible();
+    await expect(page.getByRole("table")).toHaveCount(0);
     await expectNoHorizontalScroll(page);
-    const scrolls = await page.evaluate(() => {
-      const box = document.querySelector(".table-scroll")!;
-      return box.scrollWidth > box.clientWidth;
-    });
-    expect(scrolls).toBe(true);
 
     await page.goto(`/shops/${shopId}/products/1`);
     await expect(page.getByLabel(t.ui.minPriceLabel)).toBeVisible();
@@ -463,9 +478,9 @@ test.describe("телефон", () => {
     const fake = await startFake(page, baseURL);
     const shopId = seedCabinet(fake, 50);
     await page.goto(`/shops/${shopId}/products`);
-    await expect(page.getByRole("row").nth(1)).toBeVisible();
+    await expect(page.locator(".product-card").first()).toBeVisible();
 
-    const open = page.getByRole("button", { name: t.ui.menuOpen });
+    const open =page.getByRole("button", { name: t.ui.menuOpen });
     const products = page.getByRole("link", { name: t.ui.productsLink, exact: true });
     await expect(open).toHaveAttribute("aria-expanded", "false");
     await expect(products).toHaveCount(0);

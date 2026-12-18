@@ -132,7 +132,7 @@ function TelegramForm({
               onChange={(e) => setChatId(e.target.value)}
             />
           </label>
-          <BusyButton type="submit" busy={busy === "save"} busyText={t.ui.saving} disabled={working}>
+          <BusyButton type="submit" className="btn btn-primary" busy={busy === "save"} busyText={t.ui.saving} disabled={working}>
             {t.ui.save}
           </BusyButton>
           {configured ? <small>{t.ui.tgOldChatHint}</small> : null}
@@ -143,6 +143,7 @@ function TelegramForm({
       <div className="actions">
         <BusyButton
           type="button"
+          className="btn"
           busy={busy === "test"}
           busyText={t.ui.tgTesting}
           disabled={!configured || working}
@@ -153,6 +154,7 @@ function TelegramForm({
         {configured && isAdmin ? (
           <BusyButton
             type="button"
+            className="btn btn-danger"
             busy={busy === "delete"}
             busyText={t.ui.tgDisabling}
             disabled={working}

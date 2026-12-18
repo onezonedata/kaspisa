@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+import { BADGE_TONES } from "../lib/status-badge";
+
 const here = dirname(fileURLToPath(import.meta.url));
 const tokensCss = readFileSync(resolve(here, "tokens.css"), "utf8");
 const globalsCss = readFileSync(resolve(here, "globals.css"), "utf8");
@@ -72,6 +74,7 @@ const PAIRS: Pair[] = [
   { fg: "--danger-text", bg: "--danger-bg" },
   { fg: "--warn-text", bg: "--warn-bg" },
   { fg: "--info-text", bg: "--info-bg" },
+  { fg: "--success-text", bg: "--success-bg" },
   ...cross(["--side-text", "--side-muted"], ["--side-bg", "--side-card"]),
   { fg: "--side-text", bg: "--side-active" },
   { fg: "--side-active-text", bg: "--side-active" },
@@ -125,6 +128,38 @@ describe("токены дизайна (Т5)", () => {
     const get = (name: string) => theme.get(name) ?? fallback.get(name) ?? "";
     const diff = Math.abs(luminance(get("--tone-nobounds")) - luminance(get("--tone-problem")));
     expect(diff).toBeGreaterThanOrEqual(0.04);
+  });
+
+  it("Т2. у каждого тона плашки пара текст/фон есть в перечне", () => {
+    const pairOf: Record<string, Pair> = {
+      success: { fg: "--success-text", bg: "--success-bg" },
+      info: { fg: "--info-text", bg: "--info-bg" },
+      warn: { fg: "--warn-text", bg: "--warn-bg" },
+      danger: { fg: "--danger-text", bg: "--danger-bg" },
+      neutral: { fg: "--text-muted", bg: "--surface-2" },
+    };
+    expect(Object.keys(pairOf).sort()).toEqual([...BADGE_TONES].sort());
+    for (const tone of BADGE_TONES) {
+      expect(PAIRS, tone).toContainEqual(pairOf[tone]);
+    }
+  });
+
+  it("Т7. неактивная основная кнопка — серая и не прозрачная, занятая — как активная", () => {
+    const idle = blockBody(globalsCss, '.btn.btn-primary:disabled:not([aria-busy="true"]) {');
+    expect(idle).toMatch(/opacity:\s*1;/);
+    expect(idle).toMatch(/color:\s*var\(--text-muted\)/);
+    expect(idle).toMatch(/background:\s*var\(--surface-2\)/);
+    expect(idle).toMatch(/cursor:\s*not-allowed/);
+    const busy = blockBody(globalsCss, '.btn.btn-primary[aria-busy="true"]:disabled {');
+    expect(busy).toMatch(/opacity:\s*1;/);
+    expect(PAIRS).toContainEqual({ fg: "--text-muted", bg: "--surface-2" });
+    for (const [, theme] of [
+      ["светлая", base],
+      ["тёмная", darkAttr],
+    ] as const) {
+      const get = (name: string) => theme.get(name) ?? base.get(name) ?? "";
+      expect(contrast(get("--text-muted"), get("--surface-2"))).toBeGreaterThanOrEqual(3);
+    }
   });
 
   it("каждый токен из color: в globals.css есть в перечне пар", () => {

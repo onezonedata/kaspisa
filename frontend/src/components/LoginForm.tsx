@@ -56,7 +56,7 @@ export function LoginForm() {
         />
       </label>
       <ErrorMessage error={error} />
-      <BusyButton type="submit" busy={busy} busyText={t.ui.signingIn}>
+      <BusyButton type="submit" className="btn btn-primary" busy={busy} busyText={t.ui.signingIn}>
         {t.ui.signIn}
       </BusyButton>
       <p>

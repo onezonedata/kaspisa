@@ -97,7 +97,7 @@ export function UsersPage() {
                   onChange={(e) => setEmail(e.target.value)}
                 />
               </label>
-              <BusyButton type="submit" busy={busy === "add"} busyText={t.ui.userAdding} disabled={busy !== null}>
+              <BusyButton type="submit" className="btn btn-primary" busy={busy === "add"} busyText={t.ui.userAdding} disabled={busy !== null}>
                 {t.ui.userAdd}
               </BusyButton>
             </form>
@@ -110,10 +110,10 @@ export function UsersPage() {
               </label>
               <p>{t.ui.userLinkHint}</p>
               <div className="actions">
-                <button type="button" onClick={() => void onCopy()}>
+                <button type="button" className="btn" onClick={() => void onCopy()}>
                   {copied ? t.ui.userLinkCopied : t.ui.userLinkCopy}
                 </button>
-                <button type="button" onClick={() => setLink(null)}>
+                <button type="button" className="btn" onClick={() => setLink(null)}>
                   {t.ui.userLinkDone}
                 </button>
               </div>
@@ -143,6 +143,7 @@ export function UsersPage() {
                       {user.is_admin ? null : (
                         <BusyButton
                           type="button"
+                          className="btn btn-danger"
                           busy={busy === user.id}
                           busyText={t.ui.userDeleting}
                           disabled={busy !== null}

@@ -141,18 +141,66 @@ describe("ProductSettingsForm: переинициализация (Т48)", () =>
     expect(screen.getByLabelText(t.ui.stepLabel)).toHaveValue("5");
   });
 
-  it("новый объект от родителя сбрасывает несохранённые правки", () => {
+  it("форма не изменена — новый объект от родителя принимается", () => {
     render(
       <Harness
         initial={makeProduct({ max_price: 2500 })}
         next={makeProduct({ max_price: 1800 })}
       />,
     );
-    change(t.ui.maxPriceLabel, "2000");
-    expect(save()).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "родитель" }));
     expect(screen.getByLabelText(t.ui.maxPriceLabel)).toHaveValue("1800");
     expect(save()).toBeDisabled();
+    expect(screen.queryByText(t.ui.formServerChanged)).toBeNull();
+  });
+
+  it("форма изменена — новый объект ввод не стирает; уходит только изменённое поле (Н17)", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, makeProduct({ min_price: 1500, max_price: 3000 })));
+    render(
+      <Harness
+        initial={makeProduct({ min_price: 1000, max_price: 2000 })}
+        next={makeProduct({ min_price: 1000, max_price: 3000 })}
+      />,
+    );
+    change(t.ui.minPriceLabel, "1500");
+    fireEvent.click(screen.getByRole("button", { name: "родитель" }));
+    expect(screen.getByLabelText(t.ui.minPriceLabel)).toHaveValue("1500");
+    expect(screen.getByLabelText(t.ui.maxPriceLabel)).toHaveValue("2000");
+    expect(screen.getByText(t.ui.formServerChanged)).toBeInTheDocument();
+    expect(save()).toBeEnabled();
+    fireEvent.click(save());
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(sentBody(fetchMock)).toEqual({ min_price: 1500 });
+    await vi.waitFor(() => expect(save()).toBeDisabled());
+    expect(screen.getByLabelText(t.ui.maxPriceLabel)).toHaveValue("3000");
+    expect(screen.queryByText(t.ui.formServerChanged)).toBeNull();
+  });
+
+  it("сервер уже принял то же значение, что набрано — «Сохранить» активна, патч от основы правки", () => {
+    render(
+      <Harness
+        initial={makeProduct({ min_price: 1000, max_price: 2000 })}
+        next={makeProduct({ min_price: 1500, max_price: 2000 })}
+      />,
+    );
+    change(t.ui.minPriceLabel, "1500");
+    fireEvent.click(screen.getByRole("button", { name: "родитель" }));
+    expect(screen.getByLabelText(t.ui.minPriceLabel)).toHaveValue("1500");
+    expect(save()).toBeEnabled();
+  });
+
+  it("правку вернули к исходной — форма принимает значения сервера", () => {
+    render(
+      <Harness
+        initial={makeProduct({ min_price: 1000, max_price: 2000 })}
+        next={makeProduct({ min_price: 1000, max_price: 3000 })}
+      />,
+    );
+    change(t.ui.minPriceLabel, "1500");
+    fireEvent.click(screen.getByRole("button", { name: "родитель" }));
+    change(t.ui.minPriceLabel, "1000");
+    expect(screen.getByLabelText(t.ui.maxPriceLabel)).toHaveValue("3000");
+    expect(screen.queryByText(t.ui.formServerChanged)).toBeNull();
   });
 });
 

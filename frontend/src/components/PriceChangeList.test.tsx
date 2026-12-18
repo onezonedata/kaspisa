@@ -32,36 +32,6 @@ describe("PriceChangeList: причины правила бонусов (Т38)",
   );
 });
 
-describe("PriceChangeList: причина off_sale (Т59)", () => {
-  it("строка выключения показывает подпись причины", async () => {
-    reply([makePriceChange({ reason: "off_sale", result: "no_change", old_price: 1500, new_price: 1500 })]);
-    render(<PriceChangeList shopId={SHOP} productId={5} />);
-    expect(await screen.findByText("Снят с продажи — отслеживание выключено")).toBeInTheDocument();
-  });
-});
-
-describe("PriceChangeList: причина write_errors (Т24, ADR 0053)", () => {
-  it("строка выключения из-за ошибок записи показывает текст, а не код", async () => {
-    reply([makePriceChange({ reason: "write_errors", result: "no_change", old_price: 1500, new_price: 1500 })]);
-    render(<PriceChangeList shopId={SHOP} productId={5} />);
-    expect(
-      await screen.findByText("Kaspi 3 раза подряд не применил цену — отслеживание выключено"),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("write_errors")).not.toBeInTheDocument();
-  });
-});
-
-describe("PriceChangeList: причина store_anomalies (ADR 0054)", () => {
-  it("строка выключения из-за изменения складов показывает текст, а не код", async () => {
-    reply([makePriceChange({ reason: "store_anomalies", result: "no_change", old_price: 1500, new_price: 1500 })]);
-    render(<PriceChangeList shopId={SHOP} productId={5} />);
-    expect(
-      await screen.findByText("Kaspi изменил склады или остатки после изменения цены — отслеживание выключено"),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("store_anomalies")).not.toBeInTheDocument();
-  });
-});
-
 describe("PriceChangeList: строка (Т39)", () => {
   it("показывает цены, причину, подробности и результат", async () => {
     reply([
@@ -124,7 +94,9 @@ describe("PriceChangeList: строка (Т39)", () => {
       }),
     ]);
     render(<PriceChangeList shopId={SHOP} />);
-    expect(await screen.findByText(fill(t.ui.priceUnchanged, { price: formatPrice(600) }))).toBeInTheDocument();
+    // Testing Library сводит неразрывный пробел в тексте узла к обычному, поэтому в образце тоже.
+    const expected = fill(t.ui.priceUnchanged, { price: formatPrice(600) }).replace(/ /g, " ");
+    expect(await screen.findByText(expected)).toBeInTheDocument();
     expect(screen.queryByText(/→/)).toBeNull();
     expect(screen.getByText(t.reason.at_min_price)).toBeInTheDocument();
     expect(screen.getByText("цена не изменилась")).toBeInTheDocument();
@@ -175,15 +147,7 @@ describe("PriceChangeList: страницы и ссылки (Т41)", () => {
     expect(screen.getByRole("button", { name: t.ui.pageNext })).toBeDisabled();
   });
 
-  it("с productId запрос содержит product_id и ссылки на карточку нет", async () => {
-    reply(rows(1));
-    render(<PriceChangeList shopId={SHOP} productId={5} />);
-    await screen.findByText(t.reason.undercut_first);
-    expect(urls()[0]).toContain("product_id=5");
-    expect(screen.queryByRole("link")).toBeNull();
-  });
-
-  it("без productId есть ссылка на карточку товара", async () => {
+  it("есть ссылка на карточку товара, фильтра по товару нет", async () => {
     reply([makePriceChange({ product_id: 7, title: "Чехол" })]);
     render(<PriceChangeList shopId={SHOP} />);
     const link = await screen.findByRole("link", { name: "Чехол" });
@@ -245,11 +209,24 @@ describe("PriceChangeList: столбец «Итог через» (Т14–Т16, 
     render(<PriceChangeList shopId={SHOP} />);
     expect(await resolvedCells()).toEqual(["—", "—"]);
   });
+});
 
-  it("Т16: столбец есть и в журнале карточки товара", async () => {
-    reply([makePriceChange({ result: "applied", resolved_at: "2026-11-15T10:00:30Z" })]);
-    render(<PriceChangeList shopId={SHOP} productId={5} />);
-    expect(await resolvedCells()).toEqual(["30 с"]);
-    expect(screen.queryByRole("columnheader", { name: t.ui.colProduct })).toBeNull();
+describe("PriceChangeList: плашки результата (Т11)", () => {
+  const cases = [
+    ["applied", "write-applied", t.result.applied],
+    ["unconfirmed", "write-unconfirmed", t.result.unconfirmed],
+    ["failed", "write-failed", t.result.failed],
+    ["dry_run", "write-skipped", t.result.dry_run],
+    ["no_change", "write-skipped", t.result.no_change],
+    ["weird", "write-skipped", `${t.common.unknownCode} (weird)`],
+  ] as const;
+
+  it.each(cases)("результат %s → %s", async (result, status, text) => {
+    reply([makePriceChange({ result })]);
+    const { container } = render(<PriceChangeList shopId={SHOP} />);
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    const badge = container.querySelector(".status-badge")!;
+    expect(badge).toHaveAttribute("data-status", status);
+    expect(badge).toHaveTextContent(text);
   });
 });

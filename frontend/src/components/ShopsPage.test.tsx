@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { Activity } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { t } from "@/i18n";
@@ -6,10 +7,13 @@ import { makeShop } from "@/test/fixtures";
 import { jsonResponse, stubFetch } from "@/test/http";
 import { ShopsPage } from "./ShopsPage";
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
+const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
 
 let fetchMock: ReturnType<typeof stubFetch>;
 beforeEach(() => {
+  router.push.mockReset();
+  router.replace.mockReset();
   fetchMock = stubFetch();
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -22,11 +26,141 @@ describe("ShopsPage (Т15–Т18)", () => {
     expect(fetchMock.mock.calls[0][0]).toBe("/api/shops");
   });
 
-  it("Т16: один магазин — формы нет, строка магазина видна", async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, [makeShop({ merchant_uid: "30000001" })]));
+  it("Т19: один магазин — replace на товары один раз; ни ссылки, ни формы ни в один момент", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, [makeShop({ id: "S", merchant_uid: "30000001" })]));
+    let sawContent = false;
+    const watch = new MutationObserver(() => {
+      if (
+        screen.queryByRole("link", { name: "30000001" }) ||
+        screen.queryByLabelText(t.ui.kaspiPassword)
+      ) {
+        sawContent = true;
+      }
+    });
     render(<ShopsPage />);
-    expect(await screen.findByRole("link", { name: "30000001" })).toBeInTheDocument();
-    expect(screen.queryByLabelText(t.ui.kaspiPassword)).not.toBeInTheDocument();
+    watch.observe(document.body, { childList: true, subtree: true });
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/shops/S/products"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    watch.disconnect();
+    expect(router.replace).toHaveBeenCalledTimes(1);
+    expect(sawContent).toBe(false);
+    expect(screen.queryByRole("link", { name: "30000001" })).toBeNull();
+    expect(screen.queryByLabelText(t.ui.kaspiPassword)).toBeNull();
+    expect(screen.getByText(t.ui.loading)).toBeInTheDocument();
+  });
+
+  it("возврат на страницу (Activity): пока новый ответ не пришёл, список прежних данных не рисуется (ревью, п. 7)", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, [makeShop({ id: "S", merchant_uid: "30000001" })]));
+    fetchMock.mockReturnValueOnce(new Promise<Response>(() => {}));
+    const page = (mode: "visible" | "hidden") => (
+      <Activity mode={mode}>
+        <ShopsPage />
+      </Activity>
+    );
+    const { rerender } = render(page("visible"));
+    await waitFor(() => expect(router.replace).toHaveBeenCalledTimes(1));
+    rerender(page("hidden"));
+    rerender(page("visible"));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("link", { name: "30000001" })).toBeNull();
+    expect(screen.getByText(t.ui.loading)).toBeInTheDocument();
+  });
+
+  it("Т19: ноль магазинов — форма, replace не вызван", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, []));
+    render(<ShopsPage />);
+    await screen.findByLabelText(t.ui.kaspiPassword);
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it("Т19: ошибка загрузки — текст ошибки, replace не вызван", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(500, { code: "internal_error" }));
+    render(<ShopsPage />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(t.errors.internal_error);
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it("Т19: 0 магазинов, добавление — перенаправляет форма (push), а не страница (replace)", async () => {
+    const added = makeShop({ id: "S", merchant_uid: "30000001" });
+    let listCalls = 0;
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "POST") return jsonResponse(201, added);
+      listCalls += 1;
+      return jsonResponse(200, listCalls === 1 ? [] : [added]);
+    });
+    render(<ShopsPage />);
+    fireEvent.change(await screen.findByLabelText(t.ui.kaspiLogin), {
+      target: { value: "seller@example.com" },
+    });
+    fireEvent.change(screen.getByLabelText(t.ui.kaspiPassword), { target: { value: "pw" } });
+    fireEvent.click(screen.getByRole("button", { name: t.ui.addShop }));
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/shops/S"));
+    await waitFor(() => expect(listCalls).toBe(2));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it("Т50: возврат из Activity — первый показ два магазина, потом один → replace на товары", async () => {
+    const two = [makeShop({ id: "a", merchant_uid: "30000001" }), makeShop({ id: "b", merchant_uid: "30000002" })];
+    const one = [makeShop({ id: "S", merchant_uid: "30000001" })];
+    let list = two;
+    fetchMock.mockImplementation(async () => jsonResponse(200, list));
+    const view = render(
+      <Activity mode="visible">
+        <ShopsPage />
+      </Activity>,
+    );
+    expect(await screen.findByRole("link", { name: "30000002" })).toBeInTheDocument();
+    expect(router.replace).not.toHaveBeenCalled();
+
+    view.rerender(
+      <Activity mode="hidden">
+        <ShopsPage />
+      </Activity>,
+    );
+    list = one;
+    view.rerender(
+      <Activity mode="visible">
+        <ShopsPage />
+      </Activity>,
+    );
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/shops/S/products"));
+    expect(router.replace).toHaveBeenCalledTimes(1);
+  });
+
+  it("скрытая до ответа страница не перенаправляет; при показе перенаправляет один раз", async () => {
+    const one = [makeShop({ id: "S", merchant_uid: "30000001" })];
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let calls = 0;
+    fetchMock.mockImplementation(async () => {
+      calls += 1;
+      if (calls === 1) await gate;
+      return jsonResponse(200, one);
+    });
+    const view = render(
+      <Activity mode="visible">
+        <ShopsPage />
+      </Activity>,
+    );
+    await waitFor(() => expect(calls).toBe(1));
+    view.rerender(
+      <Activity mode="hidden">
+        <ShopsPage />
+      </Activity>,
+    );
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(router.replace).not.toHaveBeenCalled();
+    view.rerender(
+      <Activity mode="visible">
+        <ShopsPage />
+      </Activity>,
+    );
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/shops/S/products"));
+    expect(router.replace).toHaveBeenCalledTimes(1);
   });
 
   it("Т17: пока список грузится и при ошибке загрузки — формы нет", async () => {

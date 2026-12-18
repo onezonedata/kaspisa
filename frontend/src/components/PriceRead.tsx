@@ -38,7 +38,7 @@ export function PriceRead({
 
   return (
     <div className="actions">
-      <BusyButton type="button" busy={busy} busyText={t.ui.priceReading} onClick={() => void run()}>
+      <BusyButton type="button" className="btn" busy={busy} busyText={t.ui.priceReading} onClick={() => void run()}>
         {t.ui.priceRead}
       </BusyButton>
       <ErrorMessage error={error} />

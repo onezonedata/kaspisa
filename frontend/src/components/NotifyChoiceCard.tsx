@@ -119,6 +119,7 @@ export function NotifyChoiceCard({ configured }: { configured: boolean }) {
         <div className="actions">
           <BusyButton
             type="button"
+            className="btn btn-primary"
             busy={busy}
             busyText={t.ui.saving}
             disabled={!configured || !dirty || busy || ask !== null}
@@ -158,10 +159,10 @@ function GroupBlock({
       {group.telegramRow ? <small>{t.ui.notifyPasswordHint}</small> : null}
       {showButtons ? (
         <div className="actions">
-          <button type="button" disabled={disabled} onClick={() => onAll(true)}>
+          <button type="button" className="btn" disabled={disabled} onClick={() => onAll(true)}>
             {t.ui.notifyAllOn}
           </button>
-          <button type="button" disabled={disabled} onClick={() => onAll(false)}>
+          <button type="button" className="btn" disabled={disabled} onClick={() => onAll(false)}>
             {t.ui.notifyAllOff}
           </button>
         </div>

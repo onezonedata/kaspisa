@@ -1,10 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { fill, t } from "@/i18n";
 import { formatDateTime, formatPrice } from "@/lib/format";
 import { makePendingWrite, makePriceChange, makeProduct, makeShop } from "@/test/fixtures";
-import { jsonResponse, stubFetch } from "@/test/http";
+import { jsonResponse, sentBody, stubFetch } from "@/test/http";
 import { ProductPage } from "./ProductPage";
 
 const P = makeProduct();
@@ -42,6 +42,23 @@ describe("ProductPage (Т35, Т38)", () => {
     render(<ProductPage />);
     expect(await screen.findByRole("heading", { name: P.title })).toBeInTheDocument();
     expect(productCalls()[0][0]).toBe(`/api/shops/${P.shop_id}/products/${P.id}`);
+  });
+
+  it("крошки: до ответа «Магазин › Товары › Товар», после — с названием; ссылки «К товарам» нет (Т17, Т18)", async () => {
+    serve(makeProduct());
+    render(<ProductPage />);
+    const nav = screen.getByRole("navigation", { name: t.ui.crumbsLabel });
+    const texts = () => within(nav).getAllByRole("listitem").map((li) => li.textContent);
+    expect(texts()).toEqual([t.ui.shopTitle, t.ui.productsTitle, t.ui.productTitle]);
+    await screen.findByRole("heading", { name: P.title });
+    expect(texts()).toEqual([t.ui.shopTitle, t.ui.productsTitle, P.title]);
+    const links = within(nav).getAllByRole("link");
+    expect(links.map((a) => a.getAttribute("href"))).toEqual([
+      `/shops/${P.shop_id}`,
+      `/shops/${P.shop_id}/products`,
+    ]);
+    expect(within(nav).getAllByRole("listitem")[2]).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("link", { name: t.ui.toProducts })).toBeNull();
   });
 
   it("tracked без нижней границы — подсказка «Задайте обе границы»", async () => {
@@ -277,8 +294,40 @@ describe("ProductPage (Т35, Т38)", () => {
     render(<ProductPage />);
     expect(await screen.findByText(t.reason.undercut_first)).toBeInTheDocument();
     const journal = fetchMock.mock.calls.find((c) => isJournal(c[0]));
-    expect(String(journal?.[0])).toContain(`product_id=${P.id}`);
+    expect(String(journal?.[0])).toContain(`product_id=${P.id}&limit=11&offset=0`);
     expect(screen.queryByRole("link", { name: P.title })).toBeNull();
+  });
+
+  it("«Обновить» страницы перечитывает и товар, и журнал", async () => {
+    serve(makeProduct());
+    render(<ProductPage />);
+    await screen.findByText(t.reason.undercut_first);
+    const journalCalls = () => fetchMock.mock.calls.filter((c) => isJournal(c[0])).length;
+    const before = { journal: journalCalls(), product: productCalls().length };
+    fireEvent.click(screen.getByRole("button", { name: t.ui.refresh }));
+    await waitFor(() => expect(journalCalls()).toBe(before.journal + 1));
+    expect(productCalls().length).toBe(before.product + 1);
+  });
+
+  it("ключевые числа — в dl.key-figures по порядку, «Конкурентов» — в dl.product-fields (Т21)", async () => {
+    serve(makeProduct({ tracked: true, current_price: 2998, position: 3, first_place_price: 2643 }));
+    const { container } = render(<ProductPage />);
+    await screen.findByRole("heading", { name: P.title });
+    const figures = container.querySelector("dl.key-figures")!;
+    expect(Array.from(figures.querySelectorAll("dt")).map((e) => e.textContent)).toEqual([
+      t.ui.colPrice,
+      t.ui.colPosition,
+      t.ui.colFirstPrice,
+    ]);
+    expect(Array.from(figures.querySelectorAll("dd")).map((e) => e.getAttribute("data-field"))).toEqual([
+      "current_price",
+      "position",
+      "first_place_price",
+    ]);
+    const fields = container.querySelector("dl.product-fields")!;
+    expect(fields.querySelector("[data-field='competitors_count']")).not.toBeNull();
+    expect(fields.querySelector("[data-field='current_price']")).toBeNull();
+    expect(container.querySelector(".product-layout .product-journal")).not.toBeNull();
   });
 });
 
@@ -318,5 +367,154 @@ describe("ProductPage: ссылка на сайт Kaspi (Т29, ADR 0052)", () =>
     await screen.findByRole("heading", { name: P.title });
     await waitFor(() => expect(fetchMock.mock.calls.some((c) => isShop(c[0]))).toBe(true));
     expect(screen.queryByRole("link", { name: t.ui.kaspiLink })).toBeNull();
+  });
+});
+
+describe("ProductPage: автообновление (Т34, Т35, Т52, Т53)", () => {
+  let visibility: "visible" | "hidden";
+  const open = (o: Partial<ReturnType<typeof makeProduct>> = {}) =>
+    makeProduct({
+      tracked: true,
+      min_price: 1000,
+      max_price: 2000,
+      pending_write: makePendingWrite({ status: "receipt" }),
+      ...o,
+    });
+  const getCalls = () =>
+    productCalls().filter((c) => ((c[1] as RequestInit | undefined)?.method ?? "GET") === "GET");
+  const journalCalls = () => fetchMock.mock.calls.filter((c) => isJournal(c[0]));
+  const settle = (ms = 0) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const min = () => screen.getByLabelText(t.ui.minPriceLabel);
+  const max = () => screen.getByLabelText(t.ui.maxPriceLabel);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    visibility = "visible";
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    // @ts-expect-error: возвращаем встроенное свойство документа
+    delete document.visibilityState;
+  });
+
+  async function mount(...products: ReturnType<typeof makeProduct>[]) {
+    serve(...products);
+    render(<ProductPage />);
+    await settle();
+    expect(getCalls()).toHaveLength(1);
+  }
+
+  it("запись открыта: через 30 с по одному повторному getProduct и listPriceChanges (Т34)", async () => {
+    await mount(open());
+    const journal = journalCalls().length;
+    await settle(29_999);
+    expect(getCalls()).toHaveLength(1);
+    await settle(1);
+    expect(getCalls()).toHaveLength(2);
+    expect(journalCalls()).toHaveLength(journal + 1);
+  });
+
+  it("записи нет: за 120 с повторов нет (Т34)", async () => {
+    await mount(open({ pending_write: null }));
+    await settle(120_000);
+    expect(getCalls()).toHaveLength(1);
+  });
+
+  it("запись подтверждена: повторов нет (Т34)", async () => {
+    await mount(open({ pending_write: makePendingWrite({ status: "confirmed" }) }));
+    await settle(120_000);
+    expect(getCalls()).toHaveLength(1);
+  });
+
+  it("вкладка скрыта: повторов нет (Т34)", async () => {
+    visibility = "hidden";
+    await mount(open());
+    await settle(120_000);
+    expect(getCalls()).toHaveLength(1);
+  });
+
+  it("перечитывание тихое: журнал не показывает «Загружаем…», время обновления сбрасывается", async () => {
+    await mount(open());
+    await settle(29_000);
+    expect(screen.getByText("обновлено 29 с назад")).toBeInTheDocument();
+    await settle(1_000);
+    expect(screen.queryByText(t.ui.loadingMore)).toBeNull();
+    expect(screen.getByText(t.ui.updatedJustNow)).toBeInTheDocument();
+  });
+
+  it("Т35: набранный минимум и «Сохранить» переживают перечитывание того же товара", async () => {
+    await mount(open());
+    fireEvent.change(min(), { target: { value: "1500" } });
+    await settle(30_000);
+    expect(getCalls()).toHaveLength(2);
+    expect(min()).toHaveValue("1500");
+    expect(screen.getByRole("button", { name: t.ui.save })).toBeEnabled();
+  });
+
+  it("Т35: изменённая форма не принимает новый максимум, патч — только свои поля", async () => {
+    await mount(open(), open({ max_price: 3000 }));
+    fireEvent.change(min(), { target: { value: "1500" } });
+    await settle(30_000);
+    expect(min()).toHaveValue("1500");
+    expect(max()).toHaveValue("2000");
+    expect(screen.getByText(t.ui.formServerChanged)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: t.ui.save }));
+    const patch = fetchMock.mock.calls.findIndex((c) => (c[1] as RequestInit | undefined)?.method === "PATCH");
+    expect(sentBody(fetchMock, patch)).toEqual({ min_price: 1500 });
+  });
+
+  it("Т35: неизменённая форма принимает новый максимум", async () => {
+    await mount(open(), open({ max_price: 3000 }));
+    await settle(30_000);
+    expect(max()).toHaveValue("3000");
+    expect(screen.queryByText(t.ui.formServerChanged)).toBeNull();
+  });
+
+  it("Т52: старый ответ getProduct после сохранения границ отброшен", async () => {
+    let finishGet: (r: Response) => void = () => {};
+    let gets = 0;
+    fetchMock.mockImplementation((url: unknown, init?: RequestInit) => {
+      if (isShop(url)) return Promise.resolve(jsonResponse(200, makeShop({ id: P.shop_id })));
+      if (isJournal(url)) return Promise.resolve(jsonResponse(200, { items: [] }));
+      if (init?.method === "PATCH") return Promise.resolve(jsonResponse(200, open({ min_price: 1500 })));
+      gets += 1;
+      return gets === 1
+        ? Promise.resolve(jsonResponse(200, open()))
+        : new Promise<Response>((resolve) => (finishGet = resolve));
+    });
+    render(<ProductPage />);
+    await settle();
+    await settle(30_000);
+    expect(gets).toBe(2);
+    fireEvent.change(min(), { target: { value: "1500" } });
+    fireEvent.click(screen.getByRole("button", { name: t.ui.save }));
+    await settle();
+    expect(min()).toHaveValue("1500");
+    finishGet(jsonResponse(200, open({ min_price: 1000 })));
+    await settle();
+    expect(min()).toHaveValue("1500");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("Т53: ошибка перечитывания — карточка и форма на месте, текст ошибки, следующий запрос не раньше чем через 30 с", async () => {
+    let gets = 0;
+    fetchMock.mockImplementation((url: unknown) => {
+      if (isShop(url)) return Promise.resolve(jsonResponse(200, makeShop({ id: P.shop_id })));
+      if (isJournal(url)) return Promise.resolve(jsonResponse(200, { items: [] }));
+      gets += 1;
+      return Promise.resolve(gets === 2 ? jsonResponse(500, {}) : jsonResponse(200, open()));
+    });
+    render(<ProductPage />);
+    await settle();
+    await settle(30_000);
+    expect(gets).toBe(2);
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: P.title })).toBeInTheDocument();
+    expect(min()).toHaveValue("1000");
+    await settle(29_999);
+    expect(gets).toBe(2);
+    await settle(1);
+    expect(gets).toBe(3);
   });
 });

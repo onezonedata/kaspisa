@@ -56,10 +56,10 @@ export function PasswordConfirm({
           />
         </label>
         <div className="actions">
-          <BusyButton type="submit" busy={busy} busyText={t.ui.passwordConfirming}>
+          <BusyButton type="submit" className="btn btn-primary" busy={busy} busyText={t.ui.passwordConfirming}>
             {t.ui.passwordConfirm}
           </BusyButton>
-          <button type="button" disabled={busy} onClick={onCancel}>
+          <button type="button" className="btn" disabled={busy} onClick={onCancel}>
             {t.ui.passwordCancel}
           </button>
         </div>

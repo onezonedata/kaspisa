@@ -13,4 +13,13 @@ describe("formatPrice", () => {
   it("не целое число не показывается как цена", () => {
     expect(formatPrice(1.5)).toBe("—");
   });
+
+  it("Т1. перед «₸» неразрывный пробел, обычного пробела нет", () => {
+    expect(formatPrice(12990)).toBe("12 990 ₸");
+    for (const value of [5, 1399, 1234567]) {
+      const text = formatPrice(value);
+      expect(text.endsWith(" ₸"), text).toBe(true);
+      expect(text, text).not.toContain(" ");
+    }
+  });
 });

@@ -37,7 +37,7 @@ export function HaltBanner({ shop, onShop }: { shop: Shop; onShop: (shop: Shop) 
       ) : null}
       {shop.halt_reason === "login_errors" ? <p>{t.ui.haltLoginHint}</p> : null}
       <ErrorMessage error={error} />
-      <BusyButton type="button" busy={busy} busyText={t.ui.clearingHalt} onClick={clear}>
+      <BusyButton type="button" className="btn" busy={busy} busyText={t.ui.clearingHalt} onClick={clear}>
         {t.ui.clearHalt}
       </BusyButton>
     </section>

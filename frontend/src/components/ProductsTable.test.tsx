@@ -1,10 +1,11 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Product, ProductPage } from "@/api/types";
-import { fill, t } from "@/i18n";
+import { fill, refusalText, t } from "@/i18n";
 import { COLUMNS_KEY, DEFAULT_PREFS, moveColumn, parseColumnPrefs } from "@/lib/columns";
 import { formatDateTime, formatPrice } from "@/lib/format";
+import { checkNotice } from "@/lib/product-view";
 import { makeProduct } from "@/test/fixtures";
 import { jsonResponse, sentBody, stubFetch } from "@/test/http";
 import { ProductsTable } from "./ProductsTable";
@@ -105,8 +106,32 @@ describe("ProductsTable: правило показа цен (Т29)", () => {
     );
     render(<ProductsTable shopId={SHOP} />);
     await screen.findByText("A-1");
-    expect(cell("A-1", t.ui.colRefusal)).toHaveTextContent(t.refusal.stock_counted);
-    expect(cell("A-1", t.ui.colRefusal)).toHaveTextContent(t.refusal.permanentNote);
+    const problems = cell("A-1", t.ui.colRefusal);
+    const badge = problems.querySelector('[data-status="check-problem"]') as HTMLElement;
+    expect(badge).not.toBeNull();
+    expect(badge.textContent).toBe(t.refusal.stock_counted);
+    // Пометка о повторе — только в подсказке, в видимой плашке её нет.
+    expect(badge.textContent).not.toContain(t.refusal.permanentNote);
+    const button = within(problems).getByRole("button");
+    expect(button).toHaveAccessibleDescription(refusalText("permanent:stock_counted"));
+  });
+
+  it("Т21. отказ без повтора — плашка без кнопки; нет отказа — пустая ячейка", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        200,
+        page([
+          makeProduct({ id: 5, sku: "A-1", refusal_reason: "stock_counted" }),
+          makeProduct({ id: 6, sku: "A-2", refusal_reason: null }),
+        ]),
+      ),
+    );
+    render(<ProductsTable shopId={SHOP} />);
+    await screen.findByText("A-1");
+    const withRefusal = cell("A-1", t.ui.colRefusal);
+    expect(withRefusal.querySelector('[data-status="check-problem"]')).not.toBeNull();
+    expect(within(withRefusal).queryByRole("button")).toBeNull();
+    expect(cell("A-2", t.ui.colRefusal)).toBeEmptyDOMElement();
   });
 });
 
@@ -290,6 +315,11 @@ describe("ProductsTable: ссылка на сайт Kaspi (Т28, ADR 0052)", () 
   });
 });
 
+const badgeOf = (sku: string) =>
+  cell(sku, t.ui.colCheck).querySelector(".status-badge") as HTMLElement;
+const tipOf = (sku: string) =>
+  within(cell(sku, t.ui.colCheck)).getByRole("button") as HTMLElement;
+
 describe("ProductsTable: проверка товара (Т28)", () => {
   it("отслеживаемый без границ — noBoundsShort с полным текстом в подсказке; с границами и причиной — текст словаря", async () => {
     fetchMock.mockResolvedValue(
@@ -312,11 +342,13 @@ describe("ProductsTable: проверка товара (Т28)", () => {
     );
     render(<ProductsTable shopId={SHOP} />);
     await screen.findByText("SKU-1");
-    expect(cell("SKU-1", t.ui.colCheck)).toHaveTextContent(t.ui.noBoundsShort);
-    expect(cell("SKU-1", t.ui.colCheck)).not.toHaveTextContent(t.ui.noBounds);
-    expect(within(cell("SKU-1", t.ui.colCheck)).getByTitle(t.ui.noBounds)).toBeInTheDocument();
-    expect(cell("SKU-2", t.ui.colCheck)).toHaveTextContent(t.skipReason.response_format);
-    expect(cell("SKU-3", t.ui.colCheck)).toHaveTextContent(t.ui.awaitingCheck);
+    expect(badgeOf("SKU-1")).toHaveTextContent(t.ui.noBoundsShort);
+    expect(badgeOf("SKU-1")).not.toHaveTextContent(t.ui.noBounds);
+    expect(tipOf("SKU-1")).toHaveAccessibleDescription(t.ui.noBounds);
+    expect(badgeOf("SKU-2")).toHaveTextContent(t.checkShort.skipped);
+    expect(tipOf("SKU-2")).toHaveAccessibleDescription(t.skipReason.response_format);
+    expect(badgeOf("SKU-3")).toHaveTextContent(t.checkShort.awaiting);
+    expect(tipOf("SKU-3")).toHaveAccessibleDescription(t.ui.awaitingCheck);
     expect(cell("SKU-3", t.ui.colCheck)).not.toHaveTextContent(/последняя проверка/);
   });
 
@@ -342,11 +374,9 @@ describe("ProductsTable: проверка товара (Т28)", () => {
     );
     render(<ProductsTable shopId={SHOP} />);
     await screen.findByText("SKU-1");
-    expect(cell("SKU-1", t.ui.colCheck)).toHaveTextContent(t.ui.noBoundsShort);
-    expect(
-      within(cell("SKU-1", t.ui.colCheck)).getByTitle("Цена не меняется: границы цены не заданы"),
-    ).toBeInTheDocument();
-    expect(cell("SKU-1", t.ui.colCheck)).toHaveTextContent(
+    expect(badgeOf("SKU-1")).toHaveTextContent(t.ui.noBoundsShort);
+    expect(tipOf("SKU-1")).toHaveAccessibleDescription("Цена не меняется: границы цены не заданы");
+    expect(cell("SKU-1", t.ui.colCheck).querySelector("small")).toHaveTextContent(
       fill(t.ui.lastCheck, { time: formatDateTime(at) }),
     );
     expect(cell("SKU-1", t.ui.colPrice).textContent).toBe(formatPrice(2998));
@@ -422,10 +452,12 @@ describe("ProductsTable: проверка товара (Т28)", () => {
     render(<ProductsTable shopId={SHOP} />);
     await screen.findByText("SKU-1");
     const time = fill(t.ui.lastCheck, { time: formatDateTime(at) });
-    expect(cell("SKU-1", t.ui.colCheck)).toHaveTextContent(t.reason.own_offer_missing);
-    expect(cell("SKU-1", t.ui.colCheck)).toHaveTextContent(time);
-    expect(cell("SKU-2", t.ui.colCheck)).toHaveTextContent(t.reason.out_of_bounds);
-    expect(cell("SKU-2", t.ui.colCheck)).toHaveTextContent(time);
+    expect(badgeOf("SKU-1")).toHaveTextContent(t.checkShort.noChange);
+    expect(tipOf("SKU-1")).toHaveAccessibleDescription(new RegExp(t.reason.own_offer_missing));
+    expect(cell("SKU-1", t.ui.colCheck).querySelector("small")).toHaveTextContent(time);
+    expect(badgeOf("SKU-2")).toHaveTextContent(t.checkShort.noChange);
+    expect(tipOf("SKU-2")).toHaveAccessibleDescription(new RegExp(t.reason.out_of_bounds));
+    expect(cell("SKU-2", t.ui.colCheck).querySelector("small")).toHaveTextContent(time);
     expect(cell("SKU-3", t.ui.colCheck)).toBeEmptyDOMElement();
   });
 });
@@ -575,7 +607,7 @@ describe("ProductsTable: страницы (Т32) и пустой каталог"
     await vi.waitFor(() => expect(lastList()).toContain("offset=50"));
     expect(screen.queryByText("SKU-1")).toBeNull();
     expect(screen.queryByLabelText(t.ui.selectAll)).toBeNull();
-    expect(screen.getByRole("button", { name: t.ui.refreshing })).toBeDisabled();
+    expect(screen.getByRole("button", { name: t.ui.refreshing })).toHaveAttribute("aria-disabled", "true");
     finish(jsonResponse(200, page(rows(1, 51), 120)));
     await screen.findByText("SKU-51");
   });
@@ -939,5 +971,375 @@ describe("ProductsTable: меню «Столбцы» (Т35–Т39, Т52, Т53, A
     fireEvent.keyDown(summary(), { key: "Escape" });
     expect(details.open).toBe(false);
     expect(document.activeElement).toBe(summary());
+  });
+});
+
+describe("ProductsTable: короткий итог «Проверки» (Т10)", () => {
+  const decided = {
+    tracked: true,
+    min_price: 1000,
+    max_price: 2000,
+    decision_reason: "undercut_first",
+    decision_target_price: 1399,
+    position: 2,
+    last_checked_at: "2026-11-15T10:00:00Z",
+  } as const;
+
+  it("отправлено: кнопка с плашкой и суммой, описание — полный текст, время рядом", async () => {
+    const sent = makeProduct({ ...decided, id: 1, sku: "SKU-1", decision_write: "sent" });
+    fetchMock.mockResolvedValue(jsonResponse(200, page([sent])));
+    render(<ProductsTable shopId={SHOP} />);
+    await screen.findByText("SKU-1");
+    const button = tipOf("SKU-1");
+    expect(button).toHaveAccessibleName(
+      new RegExp(`${t.checkShort.sent}.*${formatPrice(1399).replace(/\s/g, "\\s")}`),
+    );
+    expect(button).toHaveAccessibleDescription(checkNotice(sent)!);
+    expect(badgeOf("SKU-1")).toHaveAttribute("data-status", "check-neutral");
+    expect(cell("SKU-1", t.ui.colCheck).querySelector("small")).toHaveTextContent(
+      fill(t.ui.lastCheck, { time: formatDateTime("2026-11-15T10:00:00Z") }),
+    );
+  });
+
+  it("лимит записей — плашка «Не отправлено» тона notsent", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(200, page([makeProduct({ ...decided, id: 1, sku: "SKU-1", decision_write: "quota" })])),
+    );
+    render(<ProductsTable shopId={SHOP} />);
+    await screen.findByText("SKU-1");
+    expect(badgeOf("SKU-1")).toHaveAttribute("data-status", "check-notsent");
+    expect(badgeOf("SKU-1")).toHaveTextContent(t.checkShort.notSent);
+  });
+
+  it("не отслеживается: ни кнопки, ни плашки", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(200, page([makeProduct({ id: 1, sku: "SKU-1", tracked: false })])),
+    );
+    render(<ProductsTable shopId={SHOP} />);
+    await screen.findByText("SKU-1");
+    expect(within(cell("SKU-1", t.ui.colCheck)).queryByRole("button")).toBeNull();
+    expect(badgeOf("SKU-1")).toBeNull();
+  });
+});
+
+describe("ProductsTable: название и остановки Tab (Т2, Т8)", () => {
+  it("Т2. у ссылки-названия title — полное название, имя ссылки то же", async () => {
+    const title = `Длинное название товара ${"очень-длинное-слово ".repeat(10)}`.slice(0, 200);
+    fetchMock.mockResolvedValue(jsonResponse(200, page([makeProduct({ id: 1, sku: "SKU-1", title })])));
+    render(<ProductsTable shopId={SHOP} />);
+    await screen.findByText("SKU-1");
+    const link = within(row("SKU-1")).getByRole("link", { name: title });
+    expect(title).toHaveLength(200);
+    expect(link).toHaveAttribute("title", title);
+  });
+
+  const stops = (sku: string) =>
+    row(sku).querySelectorAll("a[href], button:not([disabled]), input").length;
+
+  it("Т8. остановок Tab в строке: отслеживаемый с решением — 6, с отказом с повтором — 7, не отслеживаемый — 5", async () => {
+    const decided = { tracked: true, min_price: 100, max_price: 200, decision_reason: "undercut_first" };
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        200,
+        page([
+          makeProduct({ id: 1, sku: "SKU-1", ...decided }),
+          makeProduct({ id: 3, sku: "SKU-3", ...decided, refusal_reason: "permanent:stock_counted" }),
+          makeProduct({ id: 2, sku: "SKU-2", tracked: false }),
+        ]),
+      ),
+    );
+    render(<ProductsTable shopId={SHOP} cityId={null} />);
+    await screen.findByText("SKU-1");
+    expect(stops("SKU-1")).toBe(6);
+    expect(stops("SKU-3")).toBe(7);
+    expect(stops("SKU-2")).toBe(5);
+  });
+});
+
+describe("ProductsTable: карточки на телефоне (Т31–Т33)", () => {
+  type Listener = () => void;
+  /** Подмена matchMedia: возвращает переключатель ширины. */
+  function stubWidth(phone: boolean) {
+    const listeners = new Set<Listener>();
+    let matches = phone;
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      get matches() {
+        return matches;
+      },
+      media: query,
+      addEventListener: (_: string, l: Listener) => listeners.add(l),
+      removeEventListener: (_: string, l: Listener) => listeners.delete(l),
+    }));
+    return (next: boolean) => {
+      matches = next;
+      act(() => listeners.forEach((l) => l()));
+    };
+  }
+
+  const three = (): Product[] => [
+    makeProduct({
+      id: 1,
+      sku: "SKU-1",
+      title: "Первый товар",
+      tracked: true,
+      min_price: 1000,
+      max_price: 2000,
+      decision_reason: "undercut_first",
+      decision_target_price: 1399,
+      decision_write: "sent",
+      position: 2,
+      refusal_reason: "permanent:stock_counted",
+      last_checked_at: "2026-11-15T10:00:00Z",
+    }),
+    makeProduct({ id: 2, sku: "SKU-2", title: "Второй товар", tracked: true, min_price: null, max_price: null }),
+    makeProduct({
+      id: 3,
+      sku: "SKU-3",
+      title: "Третий товар",
+      tracked: false,
+      current_price: 2998,
+      position: 3,
+    }),
+  ];
+  const cards = () => within(screen.getByRole("list")).getAllByRole("listitem");
+
+  it("Т31. нет таблицы; карточка: ссылка, артикул, глаз, цена, позиция, плашки, время", async () => {
+    stubWidth(true);
+    fetchMock.mockResolvedValue(jsonResponse(200, page(three())));
+    render(<ProductsTable shopId={SHOP} cityId={null} />);
+    await screen.findByText("SKU-1");
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(cards()).toHaveLength(3);
+
+    const [first, , third] = cards();
+    const links = within(first).getAllByRole("link");
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAccessibleName("Первый товар");
+    expect(links[0]).toHaveAttribute("href", `/shops/${SHOP}/products/1`);
+    expect(links[0]).toHaveAttribute("title", "Первый товар");
+    expect(within(first).getByText("SKU-1")).toBeInTheDocument();
+    expect(within(first).getByRole("switch", { name: fill(t.ui.trackToggle, { sku: "SKU-1" }) })).toBeInTheDocument();
+    expect(first.querySelector('[data-status="check-neutral"]')).not.toBeNull();
+    expect(first.querySelector('[data-status="check-problem"]')).toHaveTextContent(
+      refusalText("permanent:stock_counted"),
+    );
+    expect(within(first).getByText(new RegExp(formatDateTime("2026-11-15T10:00:00Z")))).toBeInTheDocument();
+
+    const dd = (card: HTMLElement, label: string) => within(card).getByText(label).nextElementSibling;
+    expect(dd(third, t.ui.colPrice)?.textContent).toBe(formatPrice(2998));
+    expect(dd(third, t.ui.colPosition)).toHaveTextContent("3");
+    expect(third.querySelector('[data-status^="check-"]')).toBeNull();
+
+    expect(screen.queryByRole("button", { name: t.ui.priceRead })).toBeNull();
+    expect(screen.queryByRole("link", { name: fill(t.ui.kaspiLinkRow, { sku: "SKU-1" }) })).toBeNull();
+    expect(document.querySelector(".tip-trigger")).toBeNull();
+    expect(screen.queryByText(t.ui.columnsMenu)).toBeNull();
+  });
+
+  it("Т31. карточка с решением показывает сумму рядом с плашкой; без суммы и без решения её нет", async () => {
+    stubWidth(true);
+    fetchMock.mockResolvedValue(jsonResponse(200, page(three())));
+    render(<ProductsTable shopId={SHOP} cityId={null} />);
+    await screen.findByText("SKU-1");
+    const [first, second, third] = cards();
+    // Сырая строка: toHaveTextContent схлопывает неразрывный пробел.
+    expect(first.querySelector(".product-card-badges .num")?.textContent).toBe(formatPrice(1399));
+    expect(second.querySelector(".product-card-badges .num")).toBeNull();
+    expect(third.querySelector(".product-card-badges")).toBeNull();
+  });
+
+  it("Т32. флажок карточки отражает выбор: отмечен и подсвечен, после снятия — нет", async () => {
+    stubWidth(true);
+    fetchMock.mockResolvedValue(jsonResponse(200, page(three())));
+    render(<ProductsTable shopId={SHOP} cityId={null} />);
+    await screen.findByText("SKU-1");
+    const box = screen.getByRole("checkbox", { name: fill(t.ui.selectRow, { sku: "SKU-2" }) });
+    expect(box).not.toBeChecked();
+    fireEvent.click(box);
+    expect(box).toBeChecked();
+    expect(cards()[1]).toHaveAttribute("data-selected", "true");
+    expect(cards()[0]).not.toHaveAttribute("data-selected");
+    fireEvent.click(box);
+    expect(box).not.toBeChecked();
+    expect(cards()[1]).not.toHaveAttribute("data-selected");
+  });
+
+  it("Т32. выбор и глаз работают; смена ширины на компьютер сохраняет выбор", async () => {
+    const setPhone = stubWidth(true);
+    fetchMock.mockImplementation((url: string, init: RequestInit) =>
+      Promise.resolve(
+        init.method === "PATCH"
+          ? jsonResponse(200, makeProduct({ id: 1, sku: "SKU-1", tracked: false }))
+          : jsonResponse(200, page(three())),
+      ),
+    );
+    render(<ProductsTable shopId={SHOP} cityId={null} />);
+    await screen.findByText("SKU-1");
+    const bulk = (n: number) => fill(t.ui.bulkSelected, { n });
+
+    fireEvent.click(screen.getByRole("checkbox", { name: fill(t.ui.selectRow, { sku: "SKU-1" }) }));
+    expect(screen.getByText(bulk(1))).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: t.ui.selectAll }));
+    expect(screen.getByText(bulk(3))).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: t.ui.selectAll }));
+    expect(screen.queryByText(bulk(3))).toBeNull();
+    expect(screen.queryByText(/Выбрано/)).toBeNull();
+
+    fireEvent.click(screen.getByRole("switch", { name: fill(t.ui.trackToggle, { sku: "SKU-1" }) }));
+    await vi.waitFor(() => expect(fetchMock.mock.calls.some((c) => (c[1] as RequestInit).method === "PATCH")).toBe(true));
+    const patch = fetchMock.mock.calls.find((c) => (c[1] as RequestInit).method === "PATCH");
+    expect(patch?.[0]).toBe(`/api/shops/${SHOP}/products/1`);
+    expect(JSON.parse((patch?.[1] as RequestInit).body as string)).toEqual({ tracked: false });
+
+    fireEvent.click(screen.getByRole("checkbox", { name: fill(t.ui.selectRow, { sku: "SKU-2" }) }));
+    setPhone(false);
+    expect(screen.getByRole("table")).toBeInTheDocument();
+    expect(document.querySelector(".product-cards")).toBeNull();
+    expect(screen.getByText(bulk(1))).toBeInTheDocument();
+    expect(within(row("SKU-2")).getByRole("checkbox")).toBeChecked();
+  });
+
+  it("Т32а. фильтр без совпадений: карточек нет и «Выбрать все на странице» не выводится", async () => {
+    stubWidth(true);
+    fetchMock.mockImplementation((url: string) =>
+      Promise.resolve(jsonResponse(200, page(url.includes("q=") ? [] : three()))),
+    );
+    render(<ProductsTable shopId={SHOP} cityId={null} />);
+    await screen.findByText("SKU-1");
+    expect(screen.getByRole("checkbox", { name: t.ui.selectAll })).toBeInTheDocument();
+    const input = screen.getByLabelText(t.ui.searchLabel);
+    fireEvent.change(input, { target: { value: "нет такого" } });
+    fireEvent.submit(input.closest("form") as HTMLFormElement);
+    // Ждём итог запроса: пустой список карточек уже на экране, загрузка закончилась.
+    await vi.waitFor(() => {
+      expect(screen.getByRole("list")).toBeInTheDocument();
+      expect(within(screen.getByRole("list")).queryAllByRole("listitem")).toHaveLength(0);
+    });
+    expect(screen.queryByRole("checkbox", { name: t.ui.selectAll })).toBeNull();
+  });
+
+  it("Т33. без matchMedia — таблица и меню «Столбцы», карточек нет", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, page(three())));
+    render(<ProductsTable shopId={SHOP} cityId={null} />);
+    await screen.findByText("SKU-1");
+    expect(screen.getByRole("table")).toBeInTheDocument();
+    expect(document.querySelector(".product-cards")).toBeNull();
+    expect(screen.getByText(t.ui.columnsMenu)).toBeInTheDocument();
+  });
+});
+
+
+describe("ProductsTable: автообновление (Т36, Т37)", () => {
+  let visibility: "visible" | "hidden";
+  const settle = (ms = 0) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const sent = (n: number, from = 1) =>
+    Array.from({ length: n }, (_, i) =>
+      makeProduct({ id: from + i, sku: `SKU-${from + i}`, title: `Товар ${from + i}`, decision_write: "sent" }),
+    );
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    visibility = "visible";
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    // @ts-expect-error: возвращаем встроенное свойство документа
+    delete document.visibilityState;
+  });
+
+  it("строка с decision_write sent: через 30 с повторный запрос с теми же параметрами; ввод и выбор целы", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, page(sent(2))));
+    render(<ProductsTable shopId={SHOP} />);
+    await settle();
+    expect(listUrls()).toHaveLength(1);
+    fireEvent.change(screen.getByPlaceholderText(t.ui.searchLabel), { target: { value: "кабель" } });
+    fireEvent.click(screen.getByLabelText(fill(t.ui.selectRow, { sku: "SKU-1" })));
+    await settle(29_999);
+    expect(listUrls()).toHaveLength(1);
+    await settle(1);
+    expect(listUrls()).toHaveLength(2);
+    expect(listUrls()[1]).toBe(listUrls()[0]);
+    expect(screen.getByPlaceholderText(t.ui.searchLabel)).toHaveValue("кабель");
+    expect(screen.getByLabelText(fill(t.ui.selectRow, { sku: "SKU-1" }))).toBeChecked();
+  });
+
+  it("без строк sent за 120 с повторов нет", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, page(rows(2))));
+    render(<ProductsTable shopId={SHOP} />);
+    await settle(120_000);
+    expect(listUrls()).toHaveLength(1);
+  });
+
+  it("вкладка скрыта: повторов нет", async () => {
+    visibility = "hidden";
+    fetchMock.mockResolvedValue(jsonResponse(200, page(sent(1))));
+    render(<ProductsTable shopId={SHOP} />);
+    await settle(120_000);
+    expect(listUrls()).toHaveLength(1);
+  });
+
+  it("идёт переключение отслеживания в строке: срабатывание пропускается", async () => {
+    let finish: (r: Response) => void = () => {};
+    fetchMock.mockImplementation((_url: string, init: RequestInit) =>
+      init.method === "PATCH"
+        ? new Promise<Response>((resolve) => (finish = resolve))
+        : Promise.resolve(jsonResponse(200, page(sent(1)))),
+    );
+    render(<ProductsTable shopId={SHOP} />);
+    await settle();
+    fireEvent.click(screen.getByRole("switch", { name: fill(t.ui.trackToggle, { sku: "SKU-1" }) }));
+    await settle(60_000);
+    expect(listUrls()).toHaveLength(1);
+    finish(jsonResponse(200, makeProduct({ id: 1, sku: "SKU-1", decision_write: "sent", tracked: true })));
+    await settle(0);
+  });
+
+  it("ответ переключения отслеживания во время загрузки новой страницы не отбрасывает её ответ (ревью, п. 1)", async () => {
+    vi.useRealTimers();
+    let finishPatch: (r: Response) => void = () => {};
+    let finishPage2: (r: Response) => void = () => {};
+    fetchMock.mockImplementation((url: string, init: RequestInit) => {
+      if (init.method === "PATCH") return new Promise<Response>((r) => (finishPatch = r));
+      if (url.includes("offset=50")) return new Promise<Response>((r) => (finishPage2 = r));
+      return Promise.resolve(jsonResponse(200, page(rows(3), 120)));
+    });
+    render(<ProductsTable shopId={SHOP} />);
+    await screen.findByText("SKU-1");
+    fireEvent.click(screen.getByRole("switch", { name: fill(t.ui.trackToggle, { sku: "SKU-1" }) }));
+    fireEvent.click(screen.getByRole("button", { name: t.ui.pageNext }));
+    await vi.waitFor(() => expect(lastList()).toContain("offset=50"));
+    finishPatch(jsonResponse(200, makeProduct({ id: 1, sku: "SKU-1", tracked: true })));
+    await Promise.resolve();
+    finishPage2(jsonResponse(200, page(rows(1, 51), 120)));
+    expect(await screen.findByText("SKU-51")).toBeInTheDocument();
+    expect(screen.queryByText("SKU-1")).toBeNull();
+  });
+
+  it("серия не длиннее 20 срабатываний", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, page(sent(1))));
+    render(<ProductsTable shopId={SHOP} />);
+    await settle(15 * 60_000);
+    expect(listUrls()).toHaveLength(21);
+  });
+
+  it("Т37: выбраны 1 и 2, перечитывание вернуло страницу без 2 — «Выбрано: 1», действие только с id 1", async () => {
+    let lists = 0;
+    fetchMock.mockImplementation((_url: string, init: RequestInit) => {
+      if (init.method === "PATCH") return Promise.resolve(jsonResponse(200, { updated: 1, skipped: 0 }));
+      lists += 1;
+      return Promise.resolve(jsonResponse(200, page(lists === 1 ? sent(2) : sent(1))));
+    });
+    render(<ProductsTable shopId={SHOP} />);
+    await settle();
+    fireEvent.click(screen.getByLabelText(fill(t.ui.selectRow, { sku: "SKU-1" })));
+    fireEvent.click(screen.getByLabelText(fill(t.ui.selectRow, { sku: "SKU-2" })));
+    expect(screen.getByText(fill(t.ui.bulkSelected, { n: 2 }))).toBeInTheDocument();
+    await settle(30_000);
+    expect(screen.getByText(fill(t.ui.bulkSelected, { n: 1 }))).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: t.ui.bulkTrackOn }));
+    await settle();
+    const patch = fetchMock.mock.calls.findIndex((c) => (c[1] as RequestInit).method === "PATCH");
+    expect(sentBody(fetchMock, patch)).toEqual({ product_ids: [1], changes: { tracked: true } });
   });
 });

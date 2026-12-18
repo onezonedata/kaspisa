@@ -18,6 +18,13 @@ function Totals({ shop, syncedAt }: { shop: Shop; syncedAt: string }) {
   return (
     <>
       <ErrorMessage error={error} />
+      {data === null && error === null ? (
+        // Невидимые строки той же длины, что и ответ: блок не растёт, когда приходят числа.
+        <div className="reserve" aria-hidden="true">
+          <p>{fill(t.ui.catalogSummary, { total: 0, time })}</p>
+          <p>{fill(t.ui.trackedCount, { n: 0 })}</p>
+        </div>
+      ) : null}
       {data !== null && data.total === null ? (
         <p>{fill(t.ui.catalogTooLarge, { time })}</p>
       ) : null}

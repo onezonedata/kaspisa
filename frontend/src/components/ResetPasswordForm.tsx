@@ -91,7 +91,7 @@ export function ResetPasswordForm() {
       </label>
       {passwordError && <p className="error">{t.ui.passwordTooShort}</p>}
       <ErrorMessage error={error} />
-      <BusyButton type="submit" busy={busy} busyText={t.ui.resetting}>
+      <BusyButton type="submit" className="btn btn-primary" busy={busy} busyText={t.ui.resetting}>
         {t.ui.resetAction}
       </BusyButton>
       <p>

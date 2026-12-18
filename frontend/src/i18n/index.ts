@@ -98,6 +98,10 @@ export interface UiMessages {
   logoutAll: string;
   refresh: string;
   refreshing: string;
+  updatedJustNow: string;
+  updatedSecondsAgo: string;
+  updatedMinutesAgo: string;
+  updatedHoursAgo: string;
   retry: string;
   shopsTitle: string;
   required: string;
@@ -130,6 +134,13 @@ export interface UiMessages {
   codeFormat: string;
   connectionInterrupted: string;
   settingsTitle: string;
+  priceRulesTitle: string;
+  crumbsLabel: string;
+  crumbShop: string;
+  modeCityMissing: string;
+  formServerChanged: string;
+  dangerZoneTitle: string;
+  dangerZoneHint: string;
   strategyLabel: string;
   cityLabel: string;
   cityOther: string;
@@ -279,6 +290,9 @@ export interface UiMessages {
   pendingOutsideBounds: string;
   journalTitle: string;
   journalEmpty: string;
+  showMore: string;
+  loadingMore: string;
+  journalCap: string;
   colWhen: string;
   colProduct: string;
   colChange: string;
@@ -397,6 +411,20 @@ export interface Messages {
   onOff: Keys<"on" | "off">;
   reason: Keys<ReasonCode>;
   pendingStatus: Keys<"sending" | "receipt" | "unknown" | "confirmed" | "expired">;
+  /** Короткие итоги «Проверки» в таблице товаров (не длиннее 20 символов). */
+  checkShort: Keys<
+    | "skipped"
+    | "awaiting"
+    | "refused"
+    | "notSent"
+    | "retry"
+    | "unknown"
+    | "first"
+    | "noChange"
+    | "samePrice"
+    | "sent"
+    | "dryRun"
+  >;
   strategy: Record<Strategy, string>;
   minReached: Record<MinReached, string>;
   skipReason: Keys<SkipReasonCode | "codeText">;

@@ -27,4 +27,33 @@ describe("BusyButton", () => {
     fireEvent.click(button);
     expect(onClick).not.toHaveBeenCalled();
   });
+
+  it("Т41. aria-busy только на время запроса, а не при disabled формы", () => {
+    const { rerender } = render(
+      <BusyButton busy busyText="Ждём…">
+        Подключить
+      </BusyButton>,
+    );
+    let button = screen.getByRole("button", { name: "Ждём…" });
+    expect(button).toHaveAttribute("aria-busy", "true");
+    expect(button).toBeDisabled();
+
+    rerender(
+      <BusyButton busy={false} disabled busyText="Ждём…">
+        Подключить
+      </BusyButton>,
+    );
+    button = screen.getByRole("button", { name: "Подключить" });
+    expect(button).toBeDisabled();
+    expect(button).not.toHaveAttribute("aria-busy");
+
+    rerender(
+      <BusyButton busy={false} busyText="Ждём…">
+        Подключить
+      </BusyButton>,
+    );
+    button = screen.getByRole("button", { name: "Подключить" });
+    expect(button).toBeEnabled();
+    expect(button).not.toHaveAttribute("aria-busy");
+  });
 });

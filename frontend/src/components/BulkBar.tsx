@@ -70,7 +70,7 @@ export function BulkBar({
     <section className="bulk-bar">
       <p className="bulk-count">{fill(t.ui.bulkSelected, { n: selectedIds.length })}</p>
       {TOGGLES.map(({ label, changes }) => (
-        <button key={label} type="button" disabled={busy} onClick={() => void apply(changes)}>
+        <button key={label} type="button" className="btn" disabled={busy} onClick={() => void apply(changes)}>
           {label}
         </button>
       ))}
@@ -79,7 +79,7 @@ export function BulkBar({
           {t.ui.bulkStepLabel}
           <input inputMode="numeric" value={step} onChange={(e) => setStep(e.target.value)} />
         </label>
-        <button type="button" disabled={busy} onClick={applyStep}>
+        <button type="button" className="btn" disabled={busy} onClick={applyStep}>
           {t.ui.bulkStepApply}
         </button>
       </div>

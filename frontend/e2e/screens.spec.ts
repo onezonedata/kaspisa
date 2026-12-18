@@ -7,7 +7,8 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { t } from "../src/i18n";
 import { FakeApi } from "./fake-api";
-import { seedCabinet } from "./seed";
+import { demoProducts, seedCabinet } from "./seed";
+import { makePriceChange, makeShop } from "../src/test/fixtures";
 
 const dir = process.env.KASPISA_SCREENS_DIR ?? "";
 const enabled = process.env.KASPISA_SCREENS === "1" && path.isAbsolute(dir);
@@ -52,9 +53,17 @@ test.describe("снимки экранов", () => {
           });
         };
 
+        // На телефоне список товаров — карточки, на компьютере — таблица.
+        const firstItem = size.phone ? page.locator(".product-card").first() : page.getByRole("row").nth(1);
         await page.goto(`/shops/${shopId}/products`);
-        await expect(page.getByRole("row").nth(1)).toBeVisible();
+        await expect(firstItem).toBeVisible();
         await shot("products");
+        // Все товары, включая не отслеживаемые: у них нет плашек и сумм.
+        await page.goto(`/shops/${shopId}/products?tracked=all`);
+        await expect(firstItem).toBeVisible();
+        await shot("products-all");
+        await page.goto(`/shops/${shopId}/products`);
+        await expect(firstItem).toBeVisible();
         if (!size.phone) {
           // Правая часть таблицы со статусами проверки и отказом.
           await page.evaluate(() => {
@@ -62,6 +71,11 @@ test.describe("снимки экранов", () => {
             box.scrollLeft = box.scrollWidth;
           });
           await shot("products-scrolled");
+          // Подсказка «Проверки» с полным текстом решения, открытая фокусом.
+          await page.locator(".tip-trigger").first().focus();
+          await expect(page.getByRole("tooltip")).toBeVisible();
+          await shot("products-tip");
+          await page.keyboard.press("Escape");
           await page.evaluate(() => {
             document.querySelector(".table-scroll")!.scrollLeft = 0;
           });
@@ -76,6 +90,26 @@ test.describe("снимки экранов", () => {
           page.getByRole("button", { name: t.ui.save, exact: true }).first(),
         ).toBeVisible();
         await shot("settings");
+
+        // Общий журнал цен: по одной записи на каждый вид результата (ADR 0059).
+        fake.priceChanges = (
+          ["applied", "unconfirmed", "failed", "dry_run", "no_change"] as const
+        ).map((result, i) =>
+          makePriceChange({
+            id: i + 1,
+            product_id: i + 1,
+            sku: `DEMO-00${i + 1}`,
+            title: demoProducts()[i].title,
+            old_price: 1500 + i,
+            new_price: 1199 + i,
+            competitor_name: "Магазин А",
+            competitor_price: 1200 + i,
+            result,
+          }),
+        );
+        await page.goto(`/shops/${shopId}/journal`);
+        await expect(page.getByRole("row").nth(1)).toBeVisible();
+        await shot("journal");
 
         if (!size.phone && scheme === "light") {
           await page.getByRole("button", { name: t.ui.sidebarCollapse }).click();
@@ -96,6 +130,12 @@ test.describe("снимки экранов", () => {
         await page.goto("/notifications");
         await expect(page.getByRole("switch").first()).toBeVisible();
         await shot("notifications");
+
+        // «Магазины» при двух магазинах: список (при одном страница ведёт на товары, ADR 0061).
+        fake.shops = [fake.shops[0], makeShop({ id: "00000000-0000-4000-8000-000000000101", merchant_uid: "30000002" })];
+        await page.goto("/shops");
+        await expect(page.locator("ul.shop-list li").first()).toBeVisible();
+        await shot("shops");
 
         fake.user = null;
         await page.goto("/login");

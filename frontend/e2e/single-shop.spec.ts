@@ -30,14 +30,17 @@ test("один магазин: форма скрывается, подключе
   ).toBeVisible();
   const shopUrl = page.url();
 
-  // Назад к списку: формы нет, магазин без подключения есть.
+  // «Магазины» при одном магазине сразу открывает его товары (ADR 0061), формы нет.
   await page.goto("/shops");
-  await expect(page.getByText(t.ui.shopNoConnection)).toBeVisible();
+  await expect(page).toHaveURL(/\/shops\/[^/]+\/products$/);
   await expect(page.getByLabel(t.ui.kaspiPassword)).toHaveCount(0);
   expect(fake.shops).toHaveLength(1);
 
-  // Открыть ту же запись и подключить кодом.
-  await page.getByRole("link", { name: t.ui.shopNoConnection }).click();
+  // К настройкам магазина — крошкой «Магазин»; подключить кодом.
+  await page
+    .getByRole("navigation", { name: t.ui.crumbsLabel })
+    .getByRole("link", { name: t.ui.shopTitle })
+    .click();
   await expect(page).toHaveURL(shopUrl);
   await page.getByRole("button", { name: t.ui.connect }).click();
   await page.getByLabel(t.ui.code).fill("123456");

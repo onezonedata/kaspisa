@@ -110,6 +110,9 @@ test("вход, магазин, товар, журнал, выход", async ({ 
   await page.getByRole("link", { name: t.ui.productsLink, exact: true }).click();
   await expect(page).toHaveURL(/\/products$/);
   const skuColumn = () => page.locator("td.product-cell .sku");
+  // По умолчанию — только отслеживаемые; чтобы включить SKU-1, выбираем «Все».
+  await expect(skuColumn()).toHaveText(["SKU-3"]);
+  await page.getByLabel(t.ui.filterTracked).selectOption("");
   await expect(skuColumn()).toHaveText(["SKU-3", "SKU-1", "SKU-2"]);
   const first = page.getByRole("row").nth(1);
   await expect(first).toContainText("SKU-3");
@@ -134,7 +137,9 @@ test("вход, магазин, товар, журнал, выход", async ({ 
   await expect(page).toHaveURL(/\/products\/3$/);
   const check = page.locator("dd").filter({ hasText: t.reason.out_of_bounds });
   await expect(check).toContainText(checkedText);
-  await page.getByRole("link", { name: t.ui.toProducts }).click();
+  // Назад — хлебной крошкой «Товары» (ADR 0061): ссылок «К товарам» больше нет.
+  const crumbs = page.getByRole("navigation", { name: t.ui.crumbsLabel });
+  await crumbs.getByRole("link", { name: t.ui.productsTitle }).click();
   await page.getByRole("link", { name: "Товар 1" }).click();
   await expect(page).toHaveURL(/\/products\/1$/);
   await page.getByLabel(t.ui.minPriceLabel).fill("1000");
@@ -143,19 +148,22 @@ test("вход, магазин, товар, журнал, выход", async ({ 
   await expect(page.getByText(t.ui.saved)).toBeVisible();
 
   // Возврат к товарам: у SKU-1 границы заданы, пометки нет.
-  await page.getByRole("link", { name: t.ui.toProducts }).click();
+  await crumbs.getByRole("link", { name: t.ui.productsTitle }).click();
   await expect(page.getByRole("row").filter({ hasText: "SKU-1" })).not.toContainText(
     t.ui.noBoundsShort,
   );
 
   // Страница магазина: два отслеживаемых; бот включается в настройках.
-  await page.getByRole("link", { name: t.ui.toShop }).click();
+  await crumbs.getByRole("link", { name: new RegExp(`^${t.ui.shopTitle}`) }).click();
   await expect(page.getByRole("link", { name: fill(t.ui.trackedCount, { n: 2 }) })).toBeVisible();
   // Настройки: настройки «если не хватает минимальной цены» нет, список только у стратегии.
   await expect(page.getByText("Если конкуренты ниже минимальной цены")).toHaveCount(0);
   await expect(page.locator("form:visible select")).toHaveCount(2); // стратегия и город сверки
-  await page.getByLabel(t.botMode.dry_run).check();
-  await page.getByRole("button", { name: t.ui.save, exact: true }).click();
+  // Режим сохраняется сразу при выборе (ADR 0061), кнопки «Сохранить» у него нет.
+  // Положение управляется ответом сервера, поэтому `.check()` (он сверяет состояние сразу) не годится:
+  // щелчок, затем ожидание отмеченного положения.
+  await page.getByRole("radio", { name: t.botMode.dry_run }).click();
+  await expect(page.getByRole("radio", { name: t.botMode.dry_run })).toBeChecked();
   await expect(page.getByText(t.ui.saved)).toBeVisible();
   await expect(
     page.getByText(fill(t.ui.botModeStatus, { mode: t.botMode.dry_run }), { exact: true }),

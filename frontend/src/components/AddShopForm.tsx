@@ -95,7 +95,7 @@ export function AddShopForm({
         />
       </label>
       <ErrorMessage error={error} />
-      <BusyButton type="submit" busy={busy} busyText={t.ui.addingShop}>
+      <BusyButton type="submit" className="btn btn-primary" busy={busy} busyText={t.ui.addingShop}>
         {t.ui.addShop}
       </BusyButton>
     </form>

@@ -48,6 +48,25 @@ export function removePref(key: string): boolean {
   }
 }
 
+/** Читает значение, которое помнит вкладка; любая ошибка хранилища даёт `null`. */
+export function readSession(key: string): string | null {
+  try {
+    return sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+/** Пишет значение в память вкладки; `false`, если хранилище недоступно. */
+export function writeSession(key: string, value: string): boolean {
+  try {
+    sessionStorage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Действующая тема: атрибут, иначе системная, иначе светлая. */
 export function currentTheme(): Theme {
   if (typeof document === "undefined") return "light";

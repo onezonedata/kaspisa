@@ -90,6 +90,30 @@ describe("ConnectionPanel: состояния (Т18)", () => {
     }
   });
 
+  it("Т15: между «Подключён» и плашкой режима — разделитель «·» с aria-hidden", () => {
+    const { container } = render(<Harness initial={connected()} />);
+    const sep = container.querySelector(".sep");
+    expect(sep).not.toBeNull();
+    expect(sep).toHaveAttribute("aria-hidden", "true");
+    expect(sep?.textContent?.trim()).toBe("·");
+    const line = container.querySelector("p") as HTMLElement;
+    const children = Array.from(line.children);
+    expect(children.map((c) => c.tagName)).toEqual(["STRONG", "SPAN", "SPAN"]);
+    expect(children[0].textContent).toBe(t.connectionState.connected);
+    expect(children[1]).toBe(sep);
+    expect(children[2]).toHaveClass("status-badge");
+  });
+
+  it("Т15: при остановке режим — текст без плашки", () => {
+    const { container } = render(
+      <Harness initial={{ ...connected(), halt_reason: "write_errors", halted_at: "2026-11-15T09:00:00Z" }} />,
+    );
+    expect(container.querySelector(".status-badge")).toBeNull();
+    expect(
+      screen.getByText(fill(t.ui.botModeStatus, { mode: t.botMode.off }), { exact: false }),
+    ).toBeInTheDocument();
+  });
+
   it("подсказка про «Подключить» видна до подключения и скрыта после (Т22)", () => {
     const { unmount } = render(<Harness initial={makeShop()} />);
     expect(screen.getByText(t.ui.connectHint)).toBeInTheDocument();
@@ -261,5 +285,26 @@ describe("ConnectionPanel: обрыв связи (Т45)", () => {
     fireEvent.click(screen.getByRole("button", { name: t.ui.connect }));
     expect(await screen.findByRole("alert")).toHaveTextContent(t.errors.network_error);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("ConnectionPanel: плашка режима (Т13)", () => {
+  it.each([
+    ["off", "mode-off"],
+    ["dry_run", "mode-dry_run"],
+    ["live", "mode-live"],
+  ] as const)("режим %s без остановки → %s", (bot_mode, status) => {
+    const { container } = render(<Harness initial={makeShop({ bot_mode })} />);
+    const el = container.querySelector(".status-badge")!;
+    expect(el).toHaveAttribute("data-status", status);
+    expect(el).toHaveTextContent(fill(t.ui.botModeStatus, { mode: t.botMode[bot_mode] }));
+  });
+
+  it("при остановке плашки нет, текст режима прежний", () => {
+    const { container } = render(
+      <Harness initial={makeShop({ bot_mode: "live", halt_reason: "login_errors" })} />,
+    );
+    expect(container.querySelector(".status-badge")).toBeNull();
+    expect(screen.getByText(/Режим бота: Работает/)).toBeInTheDocument();
   });
 });

@@ -382,15 +382,16 @@ describe("AppShell: меню на телефоне (Т13)", () => {
     expect(open()).toHaveAttribute("aria-controls", "app-sidebar");
     expect(aside()).toBeInTheDocument();
     expect(content()).not.toHaveAttribute("inert");
+    // Подвала нет (Н24): ссылка на исходный код — в меню, открытая панель её не блокирует.
     const source = screen.getByRole("link", { name: t.ui.sourceCode });
-    expect(source.closest(".shell-content")).not.toBeNull();
+    expect(source.closest("#app-sidebar")).not.toBeNull();
     expect(source.closest("[inert]")).toBeNull();
     fireEvent.click(open());
     expect(open()).toHaveAttribute("aria-expanded", "true");
     expect(shell()).toHaveAttribute("data-open", "true");
     expect(close()).toHaveFocus();
     expect(content()).toHaveAttribute("inert");
-    expect(source.closest("[inert]")).not.toBeNull();
+    expect(source.closest("[inert]")).toBeNull();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(source.closest("[inert]")).toBeNull();
   });
@@ -558,5 +559,42 @@ describe("AppShell: перечитывание магазина (Т17)", () => {
     await act(async () => finishFirst(jsonResponse(200, [makeShop({ bot_mode: "off" })])));
     expect(screen.getByText(t.botMode.live)).toBeInTheDocument();
     expect(screen.queryByText(t.botMode.off)).toBeNull();
+  });
+});
+
+describe("AppShell: заглушка блока магазина (Т41)", () => {
+  const placeholder = () => document.querySelector(".side-shop[data-placeholder]");
+  const realBlock = () => document.querySelector(".side-shop:not([data-placeholder])");
+
+  it("пока список не пришёл, в меню скрытая заглушка без текста; потом настоящий блок на её месте", async () => {
+    let finish: (r: Response) => void = () => {};
+    signedInShops(() => new Promise<Response>((resolve) => (finish = resolve)));
+    render(<AppShell>х</AppShell>);
+    await screen.findByText("seller@b.kz");
+    const stub = placeholder();
+    expect(stub).not.toBeNull();
+    expect(stub).toHaveAttribute("aria-hidden", "true");
+    expect(stub?.textContent?.trim()).toBe("");
+    expect(realBlock()).toBeNull();
+
+    await act(async () => finish(jsonResponse(200, [makeShop({ merchant_uid: "30000001" })])));
+    expect(placeholder()).toBeNull();
+    expect(realBlock()).not.toBeNull();
+    expect(screen.getByText("30000001")).toBeInTheDocument();
+  });
+
+  it("два магазина: ни заглушки, ни блока", async () => {
+    signedInShops(shopsOf(makeShop({ id: "a" }), makeShop({ id: "b" })));
+    render(<AppShell>х</AppShell>);
+    await screen.findByText("seller@b.kz");
+    await vi.waitFor(() => expect(placeholder()).toBeNull());
+    expect(realBlock()).toBeNull();
+  });
+
+  it("ошибка списка: заглушка снята", async () => {
+    signedInShops(() => Promise.resolve(jsonResponse(500, { code: "internal_error" })));
+    render(<AppShell>х</AppShell>);
+    await screen.findByText("seller@b.kz");
+    await vi.waitFor(() => expect(placeholder()).toBeNull());
   });
 });

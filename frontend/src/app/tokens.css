@@ -32,6 +32,8 @@
   --warn-text: #92400e;
   --info-bg: #eff6ff;
   --info-text: #1e40af;
+  --success-bg: #ecfdf5;
+  --success-text: #065f46;
 
   /* Меню, подсказка и подложка одинаковы в обеих темах. */
   --side-bg: #111827;
@@ -52,11 +54,12 @@
   --font-sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  --fs-xs: 11px;
-  --fs-sm: 12px;
-  --fs-base: 13px;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-base: 14px;
   --fs-lg: 16px;
   --fs-xl: 20px;
+  --fs-figure: 28px;
 
   --space-1: 4px;
   --space-2: 8px;
@@ -70,11 +73,18 @@
   --shadow: 0 1px 2px rgb(0 0 0 / 0.06);
   --shadow-drawer: 0 8px 24px rgb(0 0 0 / 0.35);
 
-  --control-h: 34px;
-  --row-h: 36px;
+  --control-h: 36px;
+  --row-h: 40px;
   --sidebar-w: 220px;
   --sidebar-w-collapsed: 56px;
   --touch: 44px;
+  /* Строка хлебных крошек: высота постоянная, на телефоне — цель касания. */
+  --crumbs-h: 24px;
+  /* Ширина строки «обновлено N с назад»: текст меняется, соседи не сдвигаются. */
+  --ago-w: 22ch;
+  /* Ширины закреплённых столбцов таблицы товаров: «Выбор» и «Товар». */
+  --pin-select-w: 40px;
+  --pin-product-w: 240px;
 }
 
 :root[data-theme="dark"] {
@@ -107,6 +117,8 @@
   --warn-text: #fde68a;
   --info-bg: #11233f;
   --info-text: #bfdbfe;
+  --success-bg: #0b2e22;
+  --success-text: #a7f3d0;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -140,6 +152,8 @@
     --warn-text: #fde68a;
     --info-bg: #11233f;
     --info-text: #bfdbfe;
+    --success-bg: #0b2e22;
+    --success-text: #a7f3d0;
   }
 }
 
@@ -147,5 +161,6 @@
   :root {
     --fs-base: 15px;
     --control-h: 44px;
+    --crumbs-h: var(--touch);
   }
 }

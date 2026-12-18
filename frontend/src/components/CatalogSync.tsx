@@ -85,6 +85,7 @@ export function CatalogSync({ shop, onShop }: { shop: Shop; onShop: (shop: Shop)
         <>
           <BusyButton
             type="button"
+            className="btn"
             busy={busy}
             busyText={t.ui.syncing}
             disabled={shop.catalog_loading}
@@ -99,6 +100,18 @@ export function CatalogSync({ shop, onShop }: { shop: Shop; onShop: (shop: Shop)
       ) : null}
       {message !== null ? <p role="status">{message}</p> : null}
       <ErrorMessage error={error} />
+    </section>
+  );
+}
+
+/** Невидимое место под блок «Загрузить каталог», пока магазин в меню не пришёл: шапка не прыгает. */
+export function CatalogSyncReserve() {
+  return (
+    <section className="reserve" aria-hidden="true">
+      <span className="btn">{t.ui.syncCatalog}</span>
+      <p>
+        <small>{t.ui.syncHint}</small>
+      </p>
     </section>
   );
 }

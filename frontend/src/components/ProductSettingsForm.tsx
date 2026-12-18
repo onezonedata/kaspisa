@@ -34,6 +34,15 @@ function toInput(product: Product): ProductFormInput {
   };
 }
 
+function sameInput(a: ProductFormInput, b: ProductFormInput): boolean {
+  return (
+    a.tracked === b.tracked &&
+    a.minPrice === b.minPrice &&
+    a.maxPrice === b.maxPrice &&
+    a.step === b.step
+  );
+}
+
 /**
  * Только изменённые поля: сервер меняет лишь присланное. Снять границу — явный null.
  * При любой ошибке патч пуст; слитые min > max (правило сервера) — ошибка, тела нет.
@@ -77,6 +86,8 @@ export function ProductSettingsForm({
   // Шаг не нужен стратегии «Равняться на конкурента» при выключенной настройке бонусов продавца (ADR 0048); магазин неизвестен — поле показываем (ADR 0043).
   const { shop } = useShellShop();
   const stepHidden = shop !== null && shop.id === product.shop_id && shop.strategy === "match" && !shop.seller_bonus;
+  // `seen` — объект, с которого начата правка: патч считается от него (Н17, ADR 0061).
+  const [seen, setSeen] = useState(product);
   const [input, setInput] = useState(() => toInput(product));
   const [errors, setErrors] = useState<ProductFormErrors>({});
   const [error, setError] = useState<ApiError | null>(null);
@@ -84,16 +95,17 @@ export function ProductSettingsForm({
   const [busy, setBusy] = useState(false);
   // Правка, ждущая подтверждения пароля.
   const [ask, setAsk] = useState<Partial<ProductSettingsIn> | null>(null);
-  // Любой новый объект-источник сбрасывает несохранённые правки.
-  const [seen, setSeen] = useState(product);
-  if (seen !== product) {
+  // Новый объект с сервера принимает только неизменённая форма; изменённая сохраняет ввод.
+  const changed = !sameInput(input, toInput(seen));
+  if (product !== seen && !changed) {
     setSeen(product);
     setInput(toInput(product));
     setErrors({});
   }
+  const serverChanged = changed && !sameInput(toInput(product), toInput(seen));
 
   // Ошибка разбора тоже считается правкой: кнопка активна, чтобы показать причину.
-  const current = productPatch(product, input);
+  const current = productPatch(seen, input);
   const dirty = Object.keys(current.patch).length + Object.keys(current.errors).length > 0;
   const set = <K extends keyof ProductFormInput>(key: K, value: ProductFormInput[K]) => {
     setInput((prev) => ({ ...prev, [key]: value }));
@@ -103,7 +115,7 @@ export function ProductSettingsForm({
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
-    const result = productPatch(product, input);
+    const result = productPatch(seen, input);
     setErrors(result.errors);
     setError(null);
     setSaved(false);
@@ -116,7 +128,12 @@ export function ProductSettingsForm({
     setBusy(true);
     setAsk(null);
     try {
-      onProduct(await updateProduct(product.shop_id, product.id, patch));
+      const updated = await updateProduct(seen.shop_id, seen.id, patch);
+      // Своё сохранение: основа и ввод берутся из ответа, затем он уходит родителю.
+      setSeen(updated);
+      setInput(toInput(updated));
+      setErrors({});
+      onProduct(updated);
       setSaved(true);
     } catch (e) {
       // Ни исходный объект, ни введённые значения не меняются.
@@ -181,8 +198,9 @@ export function ProductSettingsForm({
         </>
       )}
       <ErrorMessage error={error} />
+      {serverChanged ? <p role="status">{t.ui.formServerChanged}</p> : null}
       {saved ? <p role="status">{t.ui.saved}</p> : null}
-      <BusyButton type="submit" busy={busy} busyText={t.ui.saving} disabled={!dirty}>
+      <BusyButton type="submit" className="btn btn-primary" busy={busy} busyText={t.ui.saving} disabled={!dirty}>
         {t.ui.save}
       </BusyButton>
     </form>
