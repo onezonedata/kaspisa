@@ -198,22 +198,26 @@ async def test_reset_token_of_added_user_is_shown_once_and_not_logged(
     from kaspisa.api.schemas import UserAddedOut
 
     client, _ = await owner(deps, raw_engine, "admin@example.com", confirmed=True)
-    with _stream() as out, respx.mock(assert_all_called=False) as mock:
+    # Подмена Telegram — на весь тест: второе добавление тоже шлёт уведомление владельцу,
+    # и без `drain` внутри подмены оно ушло бы в сеть при закрытии `Notifier`.
+    with respx.mock(assert_all_called=False) as mock:
         mock.post(url_of("123456789:" + "A" * 35)).respond(200)
-        added = await client.post("/api/users", json={"email": "new@example.com"})
+        with _stream() as out:
+            added = await client.post("/api/users", json={"email": "new@example.com"})
+            await notifier_of(deps).drain()
+            log_text = out.getvalue()
+            messages = sent_messages(mock)
+        assert added.status_code == 201
+        token = added.json()["reset_token"]
+        assert token not in log_text
+        assert [token in m.text for m in messages] == [False]
+        assert token not in repr(UserAddedOut.model_validate(added.json()))
+        second = await client.post("/api/users", json={"email": "other@example.com"})
+        assert second.status_code == 201
+        for path in ("/api/users", "/api/events"):
+            assert token not in (await client.get(path)).text
+        assert token not in second.text
         await notifier_of(deps).drain()
-        log_text = out.getvalue()
-        messages = sent_messages(mock)
-    assert added.status_code == 201
-    token = added.json()["reset_token"]
-    assert token not in log_text
-    assert [token in m.text for m in messages] == [False]
-    assert token not in repr(UserAddedOut.model_validate(added.json()))
-    second = await client.post("/api/users", json={"email": "other@example.com"})
-    assert second.status_code == 201
-    for path in ("/api/users", "/api/events"):
-        assert token not in (await client.get(path)).text
-    assert token not in second.text
     dump = await sql_scalar(
         raw_engine, "SELECT string_agg(CAST(e AS text), '|') FROM owner_event e"
     )

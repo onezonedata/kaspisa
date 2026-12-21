@@ -748,6 +748,8 @@ async def test_expired_devices_are_dropped_from_the_list(
         clock.advance(34_560_000)
         await _login_json(deps)
         assert await deps.redis.zcard(key) == 1
+        # Вход с нового устройства шлёт уведомление: дождаться его внутри подмены Telegram.
+        await notifier_of(deps).drain()
 
 
 async def test_unknown_device_cookie_is_replaced(deps: ApiDeps, raw_engine: AsyncEngine) -> None:

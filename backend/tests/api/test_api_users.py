@@ -218,20 +218,25 @@ async def test_add_user_flow(deps: ApiDeps, raw_engine: AsyncEngine) -> None:
     assert token not in messages[0].text
 
     anonymous = make_api(deps)
-    reset = await anonymous.post(
-        "/api/auth/password-reset", json={"token": token, "new_password": SERVICE_PASSWORD}
-    )
-    assert reset.status_code == 204
-    login = await anonymous.post(
-        "/api/auth/login", json={"email": NEW, "password": SERVICE_PASSWORD}
-    )
-    assert login.status_code == 200
-    assert login.json()["is_admin"] is False
-    again = await anonymous.post(
-        "/api/auth/password-reset", json={"token": token, "new_password": SERVICE_PASSWORD}
-    )
-    assert again.status_code == 400
-    assert again.json()["code"] == "invalid_token"
+    # Вход нового пользователя с нового устройства шлёт уведомление владельцу:
+    # Telegram подменён, и уведомление дожидается внутри подмены, а не уходит в сеть.
+    with respx.mock(assert_all_called=False) as mock:
+        mock.post(url_of(T)).respond(200)
+        reset = await anonymous.post(
+            "/api/auth/password-reset", json={"token": token, "new_password": SERVICE_PASSWORD}
+        )
+        assert reset.status_code == 204
+        login = await anonymous.post(
+            "/api/auth/login", json={"email": NEW, "password": SERVICE_PASSWORD}
+        )
+        assert login.status_code == 200
+        assert login.json()["is_admin"] is False
+        again = await anonymous.post(
+            "/api/auth/password-reset", json={"token": token, "new_password": SERVICE_PASSWORD}
+        )
+        assert again.status_code == 400
+        assert again.json()["code"] == "invalid_token"
+        await notifier_of(deps).drain()
 
 
 # --- Т13. Занятый адрес и неверный e-mail ---

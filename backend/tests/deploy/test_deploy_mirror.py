@@ -678,6 +678,9 @@ def test_t8_forbidden_path_after_overlay(kind: str, tmp_path: Path, source: Path
     assert calls(rig.gitleaks_log) == []
     if kind == "binary":
         assert "backend/tests/data.bin" in output(done)
+    if kind == "link":
+        # Ссылка находится ещё в git, до распаковки: проверка не зависит от поведения tar.
+        assert "символьная ссылка): backend/link" in output(done)
 
 
 def _commit_in_mirror(mirror: Path) -> None:
