@@ -81,7 +81,7 @@ describe("ConnectionPanel: состояния (Т18)", () => {
   });
 
   it.each(["off", "dry_run", "live"] as const)("режим бота %s — своё название (Т29)", (mode) => {
-    render(<Harness initial={makeShop({ bot_mode: mode })} />);
+    render(<Harness initial={{ ...connected(), bot_mode: mode }} />);
     expect(screen.getByText(fill(t.ui.botModeStatus, { mode: t.botMode[mode] }))).toBeInTheDocument();
     for (const other of ["off", "dry_run", "live"] as const) {
       if (other !== mode) {
@@ -294,10 +294,29 @@ describe("ConnectionPanel: плашка режима (Т13)", () => {
     ["dry_run", "mode-dry_run"],
     ["live", "mode-live"],
   ] as const)("режим %s без остановки → %s", (bot_mode, status) => {
-    const { container } = render(<Harness initial={makeShop({ bot_mode })} />);
+    const { container } = render(<Harness initial={makeShop({ bot_mode, connection_state: "connected" })} />);
     const el = container.querySelector(".status-badge")!;
     expect(el).toHaveAttribute("data-status", status);
     expect(el).toHaveTextContent(fill(t.ui.botModeStatus, { mode: t.botMode[bot_mode] }));
+  });
+
+  it.each(["not_connected", "awaiting_code", "reauth_required"] as const)(
+    "магазин не подключён (%s) — включённый бот приостановлен, «Работает» нет",
+    (connection_state) => {
+      for (const bot_mode of ["live", "dry_run"] as const) {
+        const { container, unmount } = render(<Harness initial={makeShop({ bot_mode, connection_state })} />);
+        const el = container.querySelector(".status-badge")!;
+        expect(el).toHaveAttribute("data-status", "mode-paused");
+        expect(el).toHaveTextContent(t.ui.botPaused);
+        expect(container).not.toHaveTextContent(t.botMode[bot_mode]);
+        unmount();
+      }
+    },
+  );
+
+  it("выключенный бот без подключения — по-прежнему «Выключен»", () => {
+    const { container } = render(<Harness initial={awaiting({ bot_mode: "off" })} />);
+    expect(container.querySelector(".status-badge")).toHaveAttribute("data-status", "mode-off");
   });
 
   it("при остановке плашки нет, текст режима прежний", () => {

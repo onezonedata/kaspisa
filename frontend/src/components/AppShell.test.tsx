@@ -458,7 +458,9 @@ describe("AppShell: магазин в меню (Т15)", () => {
     screen.getByRole("link", { name: t.ui.productsLink }).getAttribute("href");
 
   it("номер магазина и режим бота", async () => {
-    await shown(makeShop({ bot_mode: "dry_run", merchant_uid: "30000001" }));
+    await shown(
+      makeShop({ bot_mode: "dry_run", merchant_uid: "30000001", connection_state: "connected" }),
+    );
     expect(await screen.findByText("30000001")).toBeInTheDocument();
     expect(screen.getByText(t.botMode.dry_run)).toBeInTheDocument();
     expect(productsHref()).toBe("/shops/11111111-1111-4111-8111-111111111111/products");
@@ -469,6 +471,19 @@ describe("AppShell: магазин в меню (Т15)", () => {
     expect(await screen.findByText(t.ui.botHalted)).toBeInTheDocument();
     expect(screen.queryByText(t.botMode.live)).toBeNull();
   });
+
+  it.each(["awaiting_code", "reauth_required"] as const)(
+    "магазин ждёт входа (%s): в меню и в верхней полосе не «Работает»",
+    async (connection_state) => {
+      await shown(makeShop({ bot_mode: "live", merchant_uid: "30000001", connection_state }));
+      expect(await screen.findByText(t.ui.botPausedShort)).toBeInTheDocument();
+      expect(screen.queryByText(t.botMode.live)).toBeNull();
+      expect(document.querySelector(".side-shop")).toHaveAttribute("data-mode", "paused");
+      const dot = document.querySelector(".topbar-mode");
+      expect(dot).toHaveAttribute("data-mode", "paused");
+      expect(dot).toHaveAttribute("aria-label", t.ui.botPausedShort);
+    },
+  );
 
   it("магазин без подключения: «—» и без текста об отсутствии подключения", async () => {
     await shown(makeShop({ merchant_uid: null }));
@@ -508,7 +523,7 @@ describe("AppShell: контекст магазина (Т16)", () => {
   }
 
   it("update со своим id меняет режим в меню, с чужим — нет", async () => {
-    const shop = makeShop({ bot_mode: "off" });
+    const shop = makeShop({ bot_mode: "off", connection_state: "connected" });
     signedInShops(shopsOf(shop));
     const { rerender } = render(
       <AppShell>
@@ -549,7 +564,9 @@ describe("AppShell: перечитывание магазина (Т17)", () => {
     signedInShops(() =>
       ++n === 1
         ? new Promise<Response>((resolve) => (finishFirst = resolve))
-        : Promise.resolve(jsonResponse(200, [makeShop({ bot_mode: "live" })])),
+        : Promise.resolve(
+            jsonResponse(200, [makeShop({ bot_mode: "live", connection_state: "connected" })]),
+          ),
     );
     const { rerender } = render(<AppShell>х</AppShell>);
     await vi.waitFor(() => expect(calls("/api/shops")).toBe(1));

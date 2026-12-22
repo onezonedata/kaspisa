@@ -46,6 +46,7 @@ from kaspisa.api.telegram import (
     kind_allowed,
     refusal_words,
     skip_words,
+    text_awaiting_code,
     text_catalog_stale,
     text_daily,
     text_digest,
@@ -61,6 +62,7 @@ from kaspisa.db import (
     NotificationKind,
     PriceChangeResult,
     SaleKind,
+    ShopConnectionState,
     TenantId,
     TenantScope,
 )
@@ -248,6 +250,7 @@ class _Due:
     merchant_uid: str | None
     kind: NotificationKind
     occurred_at: datetime
+    connection_state: str  # выбирает текст Б2
     connection_changed_at: datetime
     worker_seen_at: datetime
     catalog_synced_at: datetime | None
@@ -278,6 +281,7 @@ async def _due_episodes(scope: TenantScope, now: datetime) -> list[_Due]:
                     merchant_uid=shop.merchant_uid,
                     kind=episode.kind,
                     occurred_at=episode.occurred_at,
+                    connection_state=shop.connection_state,
                     connection_changed_at=shop.connection_changed_at,
                     worker_seen_at=shop.worker_seen_at,
                     catalog_synced_at=shop.catalog_synced_at,
@@ -289,6 +293,8 @@ async def _due_episodes(scope: TenantScope, now: datetime) -> list[_Due]:
 
 def _episode_text(due: _Due) -> str:
     if due.kind is K.REAUTH_NEEDED:
+        if due.connection_state == ShopConnectionState.AWAITING_CODE.value:
+            return text_awaiting_code(due.merchant_uid)
         return text_reauth(due.merchant_uid)
     if due.kind is K.WORKER_IDLE:
         return text_worker_idle(due.merchant_uid)

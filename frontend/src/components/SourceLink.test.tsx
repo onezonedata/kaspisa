@@ -9,7 +9,7 @@ describe("SourceLink (Т12)", () => {
     render(<SourceLink />);
     const link = screen.getByRole("link", { name: "Исходный код" });
     expect(link).toHaveAttribute("href", `${SOURCE_REPO_URL}/tree/v${APP_VERSION}`);
-    expect(link).toHaveAttribute("href", "https://github.com/onezonedata/kaspisa/tree/v0.11.2");
+    expect(link).toHaveAttribute("href", "https://github.com/onezonedata/kaspisa/tree/v0.11.3");
     expect(SOURCE_HREF).toBe(link.getAttribute("href"));
     expect(link).toHaveAttribute("target", "_blank");
     expect(link.getAttribute("rel")).toContain("noopener");
@@ -18,7 +18,7 @@ describe("SourceLink (Т12)", () => {
 
   it("рядом со ссылкой версия; элемента footer нет (Н24)", () => {
     const { container } = render(<SourceLink />);
-    expect(container.textContent).toContain("0.11.2");
+    expect(container.textContent).toContain("0.11.3");
     expect(container.querySelector("footer")).toBeNull();
   });
 

@@ -343,6 +343,15 @@ def text_reauth(merchant_uid: str | None) -> str:
     )
 
 
+def text_awaiting_code(merchant_uid: str | None) -> str:
+    """Б2: магазин дольше 10 минут ждёт код из письма Kaspi."""
+    return (
+        f"kaspisa: магазин {_shop(merchant_uid)}: Kaspi прислал код на почту кабинета и ждёт его. "
+        "Бот не проверяет товары, пока вы не введёте код на странице «Настройки магазина». "
+        "Если код устарел, нажмите там «Отправить код ещё раз»."
+    )
+
+
 def text_worker_idle(merchant_uid: str | None) -> str:
     """Б3: обработчик не отмечался дольше 15 минут."""
     return (

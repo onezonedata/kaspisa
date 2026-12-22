@@ -6,7 +6,8 @@
 #   режим сборки   (KASPISA_IMAGE_PREFIX пуст): REF — метка или ветка; `git merge`, `make lint`,
 #                  `make test-backend` (с --full-tests — `make test`; порты тестовой базы:
 #                  KASPISA_PG_PORT, KASPISA_REDIS_PORT) и сборка.
-# Порядок: подготовка при работающей старой версии, остановка api и worker, копия базы, миграция,
+# Порядок: проверка, что запущен backup (до подготовки и ещё раз перед остановкой), подготовка при
+# работающей старой версии, остановка api и worker, копия базы, миграция,
 # запуск новой версии (worker 60 с с KASPISA_DRY_RUN=true), запись версии в .env.
 # Любой сбой после остановки откатывает к старой версии: git, а если миграция прошла — и база из
 # копии этого запуска. Обрыв SSH (HUP) игнорируется; INT и TERM завершают скрипт с откатом.
@@ -79,6 +80,23 @@ read_rev() {
     local rev=""
     rev=$(kaspisa_compose exec -T backup psql -X -Atc 'SELECT version_num FROM alembic_version' 2>/dev/null) || rev=""
     printf '%s' "${rev//[[:space:]]/}"
+}
+
+# Копию базы перед миграцией (шаг 4) снимает контейнер backup. Если он не запущен, обновление
+# остановило бы api и worker и откатилось бы на копии: отказ до остановки, с командой запуска.
+# Сам скрипт backup не запускает: владелец мог остановить его намеренно. Аргумент — команда
+# повтора для подсказки. Без конвейера: с pipefail и игнорируемым PIPE `grep -q` дал бы ложный сбой.
+require_backup_running() {
+    local services
+    services=$(kaspisa_compose ps --status running --services) || services=""
+    case $'\n'"$services"$'\n' in
+    *$'\n'backup$'\n'*) return 0 ;;
+    esac
+    err "update.sh: контейнер backup не запущен, копия базы перед миграцией не снимется."
+    err "Ничего не остановлено. Запустите backup и повторите обновление:"
+    err "  docker compose -f docker-compose.prod.yml up -d backup"
+    err "  bash update.sh $1"
+    exit 1
 }
 
 # Новая версия в .env: временный файл с правами 600 и mv; остальные строки не меняются.
@@ -244,6 +262,8 @@ main() {
     OLD_VERSION=$(kaspisa_env_get .env KASPISA_VERSION)
     if [ "$(kaspisa_env_get .env COMPOSE_PROFILES)" = public ]; then PUBLIC=1; fi
     say "Обновление $OLD_VERSION -> $ref (режим: $MODE)."
+    # Первая проверка — до слияния и скачивания, чтобы не ждать сборку и тесты впустую.
+    require_backup_running "$ref${opt:+ $opt}"
 
     # 2. Подготовка: старая версия работает, откат — только git.
     STAGE=prepare
@@ -298,6 +318,8 @@ main() {
 
     # 3. Сверка подсети edge и остановка: старый код не должен работать на новой схеме.
     kaspisa_check_edge_subnet .env || exit 1
+    # Вторая проверка — backup мог остановиться за время подготовки; сбой откатывает только git.
+    require_backup_running "$ref${opt:+ $opt}"
     STAGE=stopped
     say "Останавливаю api и worker."
     kaspisa_compose stop worker api

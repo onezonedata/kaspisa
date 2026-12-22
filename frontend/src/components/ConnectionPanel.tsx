@@ -12,6 +12,7 @@ import {
 } from "@/api/client";
 import type { ConnectResult, Shop } from "@/api/types";
 import { codeText, fill, formatDuration, t } from "@/i18n";
+import { isBotPaused } from "@/lib/status-badge";
 import { BusyButton } from "./BusyButton";
 import { ErrorMessage } from "./ErrorMessage";
 import { StatusBadge } from "./StatusBadge";
@@ -137,7 +138,9 @@ export function ConnectionPanel({ shop, onShop }: { shop: Shop; onShop: (shop: S
         <span className="sep" aria-hidden="true">
           {" · "}
         </span>
-        {shop.halt_reason === null ? (
+        {shop.halt_reason === null && isBotPaused(shop) ? (
+          <StatusBadge status="mode-paused">{t.ui.botPaused}</StatusBadge>
+        ) : shop.halt_reason === null ? (
           <StatusBadge status={`mode-${shop.bot_mode}`}>
             {fill(t.ui.botModeStatus, { mode: t.botMode[shop.bot_mode] })}
           </StatusBadge>

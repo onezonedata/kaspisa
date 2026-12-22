@@ -8,9 +8,9 @@ const group = (prefix: string) =>
   (Object.keys(BADGE_LOOK) as BadgeStatus[]).filter((s) => s.startsWith(prefix));
 
 describe("Т3. Таблица плашек", () => {
-  it("ровно 14 состояний (5 + 6 + 3), у каждого есть тон и фигура", () => {
+  it("ровно 15 состояний (5 + 6 + 4), у каждого есть тон и фигура", () => {
     const all = Object.entries(BADGE_LOOK);
-    expect(all).toHaveLength(14);
+    expect(all).toHaveLength(15);
     for (const [, look] of all) {
       expect(look.tone).toBeTruthy();
       expect(look.shape).toBeTruthy();

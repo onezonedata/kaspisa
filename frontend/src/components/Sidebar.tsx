@@ -6,6 +6,7 @@ import { useState, type Ref } from "react";
 import type { Shop } from "@/api/types";
 import { t } from "@/i18n";
 import { applySidebar, isSidebarCollapsed } from "@/lib/prefs";
+import { isBotPaused, type ModeStatus } from "@/lib/status-badge";
 import { ErrorMessage } from "./ErrorMessage";
 import { Icon } from "./icons";
 import { activeNavId, navItemsFor } from "./nav";
@@ -13,11 +14,11 @@ import { SourceLink } from "./SourceLink";
 import { ThemeToggle } from "./ThemeToggle";
 import type { ApiError } from "@/api/client";
 
-/** Режим бота для меню: остановка важнее выбранного режима. */
-export function shopMode(shop: Shop): { mode: "off" | "dry_run" | "live" | "halted"; text: string } {
-  return shop.halt_reason !== null
-    ? { mode: "halted", text: t.ui.botHalted }
-    : { mode: shop.bot_mode, text: t.botMode[shop.bot_mode] };
+/** Режим бота для меню: остановка и ожидание входа в Kaspi важнее выбранного режима. */
+export function shopMode(shop: Shop): { mode: ModeStatus | "halted"; text: string } {
+  if (shop.halt_reason !== null) return { mode: "halted", text: t.ui.botHalted };
+  if (isBotPaused(shop)) return { mode: "paused", text: t.ui.botPausedShort };
+  return { mode: shop.bot_mode, text: t.botMode[shop.bot_mode] };
 }
 
 interface SidebarProps {

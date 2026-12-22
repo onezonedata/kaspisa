@@ -32,7 +32,12 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from kaspisa.api import ApiDeps
 from kaspisa.api.notice_steps import notice_pass, notify_shop_states
 from kaspisa.api.notices import Warmup
-from kaspisa.api.telegram import text_catalog_stale, text_reauth, text_worker_idle
+from kaspisa.api.telegram import (
+    text_awaiting_code,
+    text_catalog_stale,
+    text_reauth,
+    text_worker_idle,
+)
 from kaspisa.db import NotificationKind, TenantId
 
 __all__ = [
@@ -85,7 +90,84 @@ async def test_reauth_comes_after_ten_minutes_once_per_episode(
     assert changed["reauth_notified_at"] == changed["connection_changed_at"]
 
 
+async def test_awaiting_code_comes_after_ten_minutes_once_per_episode(
+    deps: ApiDeps, raw_engine: AsyncEngine
+) -> None:
+    """Б2, магазин ждёт код из письма: 9 минут - нет, 10 - одно; новый вход - новый эпизод."""
+    _, shop = await setup(deps, raw_engine)
+    await seed(deps)
+    await set_shop(
+        raw_engine,
+        shop,
+        connection_state="awaiting_code",
+        connection_changed_at=minutes(deps, 9),
+    )
+    with telegram() as mock:
+        await shop_pass(deps, 0)
+        assert sent_messages(mock) == []  # продавец ещё может вводить код
+        await shop_pass(deps, 60)  # ровно 10 минут
+        assert texts(mock) == [text_awaiting_code("12345")]
+        await shop_pass(deps)
+        await shop_pass(deps, 24 * 3600)
+        assert len(sent_messages(mock)) == 1
+        await set_shop(raw_engine, shop, connection_changed_at=minutes(deps, 11))
+        await shop_pass(deps, 0)
+        assert texts(mock) == [text_awaiting_code("12345")] * 2
+    changed = await shop_columns(raw_engine, shop)
+    assert changed["reauth_notified_at"] == changed["connection_changed_at"]
+
+
+async def test_code_entered_within_ten_minutes_sends_nothing(
+    deps: ApiDeps, raw_engine: AsyncEngine
+) -> None:
+    """Продавец ввёл код раньше 10 минут: сообщения нет ни сразу, ни позже."""
+    _, shop = await setup(deps, raw_engine)
+    await seed(deps)
+    await set_shop(
+        raw_engine,
+        shop,
+        connection_state="awaiting_code",
+        connection_changed_at=minutes(deps, 5),
+    )
+    with telegram() as mock:
+        await shop_pass(deps, 0)
+        now = clock_of(deps).now
+        await set_shop(
+            raw_engine,
+            shop,
+            connection_state="connected",
+            connection_changed_at=now,
+            worker_seen_at=now,
+        )
+        await shop_pass(deps, 600)
+        assert sent_messages(mock) == []
+
+
+@pytest.mark.parametrize("state", ["not_connected", "connected"])
+async def test_other_connection_states_do_not_ask_for_login(
+    deps: ApiDeps, raw_engine: AsyncEngine, state: str
+) -> None:
+    """Б2 не относится к магазину без входа и к подключённому."""
+    _, shop = await setup(deps, raw_engine)
+    await seed(deps)
+    await set_shop(
+        raw_engine,
+        shop,
+        connection_state=state,
+        connection_changed_at=minutes(deps, 60),
+        worker_seen_at=clock_of(deps).now,
+    )
+    with telegram() as mock:
+        await shop_pass(deps, 0)
+        assert sent_messages(mock) == []
+
+
 def test_texts_of_shop_states() -> None:
+    assert text_awaiting_code("12345") == (
+        "kaspisa: магазин 12345: Kaspi прислал код на почту кабинета и ждёт его. Бот не "
+        "проверяет товары, пока вы не введёте код на странице «Настройки магазина». Если код "
+        "устарел, нажмите там «Отправить код ещё раз»."
+    )
     assert text_reauth("12345") == (
         "kaspisa: магазин 12345: нужен повторный вход в Kaspi. Бот не проверяет товары, "
         "пока вы не войдёте заново на странице «Настройки магазина»."

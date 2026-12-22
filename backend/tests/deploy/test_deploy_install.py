@@ -61,14 +61,23 @@ def _clean_env(tmp_path: Path, extra: dict[str, str] | None = None) -> dict[str,
     return env
 
 
+# Ответ заглушки на `compose ps --status running --services`: по строке на запущенный сервис.
+RUNNING_SERVICES = (
+    'case "$*" in *"ps --status running --services"*)\n'
+    '  for s in ${DOCKER_RUNNING-backup}; do printf "%s\\n" "$s"; done ;;\nesac\n'
+)
+
+
 def write_docker_stub(bindir: Path, fail_on: str | None = None) -> None:
     """Заглушка docker: пишет argv в файл; `image ls -q` печатает `$DOCKER_IMAGES`.
 
+    `ps --status running --services` печатает `$DOCKER_RUNNING` (по умолчанию `backup`).
     `fail_on` — шаблон оболочки (glob) для строки аргументов: совпало — код 1.
     """
     body = 'printf "%s\\n" "$*" >> "$DOCKER_ARGV"\n'
     body += 'case "$*" in "image ls -q "*)\n'
     body += '  if [ -n "${DOCKER_IMAGES:-}" ]; then printf "%s\\n" "$DOCKER_IMAGES"; fi ;;\nesac\n'
+    body += RUNNING_SERVICES
     if fail_on is not None:
         body += f'case "$*" in {fail_on}) exit 1 ;; esac\n'
     body += "exit 0\n"

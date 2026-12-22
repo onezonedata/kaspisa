@@ -16,6 +16,7 @@ describe("точка режима в меню", () => {
     expect(base).toContain("border-radius: 50%");
     expect(rule('[data-mode="dry_run"] .mode-dot')).toContain("border: 2px solid");
     expect(rule('[data-mode="halted"] .mode-dot')).toContain("border-radius: 1px");
+    expect(rule('[data-mode="paused"] .mode-dot')).toContain("clip-path: polygon");
     // «Выключен» — чёрточка: у неё своя высота, у «работает» (круг) правила формы нет.
     expect(rule('[data-mode="off"] .mode-dot')).toContain("height: 2px");
     expect(css).not.toContain('[data-mode="live"] .mode-dot');

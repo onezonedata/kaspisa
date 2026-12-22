@@ -324,6 +324,17 @@ g checkout -q -- Makefile
 s9_eq "Т43: HEAD, .env, контейнеры без изменений" "$before" "$(full)"
 no_lock "Т43"
 
+# ---- backup остановлен: отказ до остановки api и worker, с командой запуска backup
+s9_say "== backup остановлен"
+before=$(full)
+s9_compose stop backup >/dev/null 2>&1
+run_update nobackup v0.1.1
+s9_compose up -d backup >/dev/null 2>&1
+s9_eq "backup остановлен: код 1" 1 "$UPD_RC"
+if grep -q 'up -d backup' "$UPD_OUT"; then s9_ok "backup остановлен: в выводе команда запуска"; else s9_bad "backup остановлен: нет команды запуска"; show_tail; fi
+s9_eq "backup остановлен: HEAD, .env, контейнеры без изменений" "$before" "$(full)"
+no_lock "backup остановлен"
+
 # ---- Т42: образов нет
 s9_say "== Т42: отсутствующий образ"
 before=$(full)

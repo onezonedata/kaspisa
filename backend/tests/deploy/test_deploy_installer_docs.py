@@ -205,6 +205,30 @@ def test_installer_skills_are_four_with_headers() -> None:
     assert A13_CHECK in backup
 
 
+def test_install_skill_hands_root_steps_to_owner_under_sudo_user() -> None:
+    """Агент под `ubuntu` с sudo без пользователя `kaspisa` не запускает sudo сам (А9).
+
+    Владельцу уходят `sudo -i`, строка из «2. Сервер одной командой» и проверка ключей; путь
+    `sudo bash deploy/prepare-server.sh` агент не выбирает.
+    """
+    agents = (INSTALLER / "AGENTS.md").read_text(encoding="utf-8")
+    a9 = next(line for line in agents.splitlines() if line.startswith("А9."))
+    assert "sudo -n" in a9
+    skill = (INSTALLER / ".claude" / "skills" / "kaspisa-install" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    assert "id kaspisa" in skill
+    assert "`sudo -i`" in skill
+    assert "«2. Сервер одной командой»" in skill
+    assert "head -c 120 ~kaspisa/.ssh/authorized_keys" in skill
+    assert "~ubuntu/.ssh/authorized_keys" in skill
+    assert "sudo bash deploy/prepare-server.sh" in skill  # назван как запрещённый путь
+    assert "не выбирай" in skill
+    install_md = (REPO / "docs" / "install.md").read_text(encoding="utf-8")
+    assert "## 2. Сервер одной командой" in install_md
+    assert "head -c 120 ~kaspisa/.ssh/authorized_keys" in install_md
+
+
 # --- Этап 25: простая установка ---
 
 INSTALL_MD = REPO / "docs" / "install.md"

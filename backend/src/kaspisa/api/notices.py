@@ -27,7 +27,7 @@ from kaspisa.worker.constants import PRODUCT_WRITE_ERROR_LIMIT
 K = NotificationKind
 
 # Пороги задаются в коде, настроек нет (решения пользователя, О5).
-REAUTH_AFTER = timedelta(minutes=10)  # Б2: сессия Kaspi не работает
+REAUTH_AFTER = timedelta(minutes=10)  # Б2: сессия Kaspi не работает или ждёт код из письма
 IDLE_AFTER = timedelta(minutes=15)  # Б3: обработчик не отмечался
 CATALOG_AFTER = timedelta(days=2)  # Б4: каталог не обновлялся
 CHECK_FAILING_AFTER = timedelta(minutes=30)  # В5: серия пропусков
@@ -63,6 +63,13 @@ _DECISION_KINDS = {
 }
 # Только режим «Работает» (П19): остальные виды решения при проверке без записи не сообщаются.
 LIVE_ONLY_KINDS = frozenset({K.OWN_OFFER_MISSING, K.BOUNDS_MISSING, K.COMPETITORS_UNSEEN})
+
+# Б2: в этих состояниях бот стоит, пока продавец не войдёт. `awaiting_code` бывает и после
+# автовхода обработчика, и когда продавец сам вводит код: второй случай отсекает `REAUTH_AFTER`.
+# Повторная отправка кода состояние не меняет, поэтому эпизод остаётся тем же.
+_LOGIN_STATES = frozenset(
+    {ShopConnectionState.REAUTH_REQUIRED.value, ShopConnectionState.AWAITING_CODE.value}
+)
 
 _ARCHIVED = "archived"
 _STOCK_COUNTED = "stock_counted"
@@ -161,7 +168,7 @@ def shop_episodes(shop: Shop, now: datetime, *, has_tracked: bool) -> list[ShopE
     found: list[ShopEpisode] = []
     changed = shop.connection_changed_at
     if (
-        shop.connection_state == ShopConnectionState.REAUTH_REQUIRED.value
+        shop.connection_state in _LOGIN_STATES
         and changed <= now - REAUTH_AFTER
         and shop.reauth_notified_at != changed
     ):

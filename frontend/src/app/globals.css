@@ -330,6 +330,8 @@ textarea:disabled {
 }
 
 [data-mode="dry_run"] > .side-shop-mode,
+[data-mode="paused"] > .side-shop-mode,
+.topbar-mode[data-mode="paused"],
 .topbar-mode[data-mode="dry_run"] {
   color: var(--mode-dry);
 }
@@ -361,6 +363,12 @@ textarea:disabled {
 
 [data-mode="halted"] .mode-dot {
   border-radius: 1px;
+}
+
+/* Ждёт входа в Kaspi — треугольник, как у плашек-предупреждений. */
+[data-mode="paused"] .mode-dot {
+  border-radius: 0;
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
 }
 
 /* Выключен — чёрточка вместо круга. */

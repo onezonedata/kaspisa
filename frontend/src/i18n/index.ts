@@ -116,6 +116,8 @@ export interface UiMessages {
   shopNoConnection: string;
   shopTitle: string;
   botHalted: string;
+  botPaused: string;
+  botPausedShort: string;
   haltedPrefix: string;
   haltedSince: string;
   clearHalt: string;

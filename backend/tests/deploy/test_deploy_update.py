@@ -17,6 +17,7 @@ import pytest
 from deploy_testing import REPO, write_stub
 from test_deploy_install import (
     GIT,
+    RUNNING_SERVICES,
     _clean_env,
     leaks,
     make_project,
@@ -222,6 +223,7 @@ def docker_failing_on(tmp_path: Path, word: str) -> None:
     """Заглушка docker: пишет argv, на вызове со словом `word` в аргументах завершается кодом 1."""
     body = 'printf "%s\\n" "$*" >> "$DOCKER_ARGV"\n'
     body += 'printf "%s\\n" "${KASPISA_VERSION-unset}" >> "$DOCKER_ARGV.versions"\n'
+    body += RUNNING_SERVICES
     body += f'case " $* " in *" {word} "*) exit 1 ;; esac\nexit 0\n'
     write_stub(tmp_path / "bin", "docker", body)
 
@@ -390,6 +392,72 @@ def test_update_warns_on_foreign_registry_prefix(tmp_path: Path) -> None:
     log = next((root / "backups").glob("update-*.log")).read_text(encoding="utf-8")
     assert "предупреждение" in log + done.stderr
     assert "ghcr.io/onezonedata" in log + done.stderr
+
+
+BACKUP_HINT = "docker compose -f docker-compose.prod.yml up -d backup"
+
+
+def assert_backup_refusal(done: subprocess.CompletedProcess[str], ref: str) -> None:
+    """Отказ из-за остановленного `backup`: код 1 и подсказка с двумя командами."""
+    assert done.returncode == 1, done.stderr
+    assert "backup не запущен" in done.stderr
+    assert BACKUP_HINT in done.stderr
+    assert f"bash update.sh {ref}" in done.stderr
+
+
+@pytest.mark.parametrize("registry", [False, True])
+def test_update_refuses_when_backup_not_running(tmp_path: Path, registry: bool) -> None:
+    """`backup` не запущен: отказ до слияния и скачивания, ничего не остановлено, git прежний."""
+    root = installed(tmp_path)
+    if registry:
+        set_registry(root)
+    old_head = with_origin_release(root)
+    branch = git_run(root, "symbolic-ref", "--short", "HEAD")
+    env_before = (root / ".env").read_bytes()
+    calls = tmp_path / "make-argv.txt"
+    write_stub(tmp_path / "bin", "make", f'printf "%s\\n" "$*" >> "{calls}"\nexit 0\n')
+    done = run_script(root, ["update.sh", "v0.2.0"], {"DOCKER_RUNNING": "api worker web"})
+    assert_backup_refusal(done, "v0.2.0")
+    assert not calls.exists(), "режим сборки начал проверки при остановленном backup"
+    assert_nothing_changed(tmp_path, root)
+    assert git_run(root, "rev-parse", "HEAD") == old_head
+    assert git_run(root, "symbolic-ref", "--short", "HEAD") == branch
+    assert (root / ".env").read_bytes() == env_before
+
+
+def test_update_refuses_when_backup_state_unknown(tmp_path: Path) -> None:
+    """`compose ps` упал: состояние `backup` неизвестно — тот же отказ, ничего не остановлено."""
+    root = installed(tmp_path)
+    set_registry(root)
+    old_head = with_origin_release(root)
+    write_docker_stub(tmp_path / "bin", '*"ps --status running"*')
+    done = run_script(root, ["update.sh", "v0.2.0"])
+    assert_backup_refusal(done, "v0.2.0")
+    assert_nothing_changed(tmp_path, root)
+    assert git_run(root, "rev-parse", "HEAD") == old_head
+
+
+def test_update_refuses_when_backup_stops_during_prepare(tmp_path: Path) -> None:
+    """`backup` остановился за время подготовки: повторная проверка перед `stop`, откат git."""
+    root = installed(tmp_path)
+    set_registry(root)
+    old_head = with_origin_release(root)
+    branch = git_run(root, "symbolic-ref", "--short", "HEAD")
+    pulled = tmp_path / "pulled"
+    body = 'printf "%s\\n" "$*" >> "$DOCKER_ARGV"\n'
+    body += f'case "$*" in pull*) : > "{pulled}" ;; esac\n'
+    body += 'case "$*" in *"ps --status running --services"*)\n'
+    body += f'  if [ ! -e "{pulled}" ]; then echo backup; fi ;;\nesac\nexit 0\n'
+    write_stub(tmp_path / "bin", "docker", body)
+    done = run_script(root, ["update.sh", "v0.2.0"])
+    assert_backup_refusal(done, "v0.2.0")
+    assert pulled.exists(), "первая проверка не пропустила работающий backup"
+    words = [line.split() for line in docker_calls(tmp_path)]
+    stopped = any(w[:1] == ["compose"] and "stop" in w[:6] for w in words)
+    assert not stopped, "api и worker остановлены"
+    assert git_run(root, "rev-parse", "HEAD") == old_head
+    assert git_run(root, "symbolic-ref", "--short", "HEAD") == branch
+    assert not (root / "backups" / ".lock.d").exists(), "блокировка не снята"
 
 
 def test_update_rollback_after_stop_restarts_old_version(tmp_path: Path) -> None:
