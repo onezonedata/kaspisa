@@ -205,11 +205,30 @@ def _unverified_store_state(availability: ListedAvailability) -> bool:
     )
 
 
+def _idle_stores(state: ProductState, listing: ListedProduct) -> frozenset[str]:
+    """Выключенные точки строки списка, которых нет в чтении (ADR 0064).
+
+    Такие точки (`no`, остаток не указан, без предзаказа) Kaspi показывает после загрузки
+    прайс-листа. Кабинет собирает тело из точек чтения, поэтому в запись они не попадают.
+    Правило не зависит от `cityPrices`: после записи цены по городам могут вернуться, а
+    точки - остаться, и следующая запись не должна получить постоянный отказ.
+    """
+    read = {point.id for city in state.cities for point in city.points}
+    active = {
+        a.store_id
+        for a in listing.availabilities
+        if (a.available, a.stock_count, a.stock_specified, a.pre_order) != ("no", None, False, 0)
+    }
+    return frozenset(a.store_id for a in listing.availabilities) - read - active
+
+
 def _stores_changed(
-    state: ProductState, listing: ListedProduct, read_stocks: dict[str, int | None]
+    state: ProductState,
+    availabilities: list[ListedAvailability],
+    read_stocks: dict[str, int | None],
 ) -> bool:
     """Точка списка повторена или не найдена в чтении; общая точка городов с разным остатком."""
-    listed_ids = [a.store_id for a in listing.availabilities]
+    listed_ids = [a.store_id for a in availabilities]
     if len(set(listed_ids)) != len(listed_ids) or not set(listed_ids) <= set(read_stocks):
         return True
     seen: dict[str, int | None] = {}
@@ -224,7 +243,14 @@ def _stores_changed(
 def _price_mismatch(
     state: ProductState, listing: ListedProduct, city_prices: Mapping[str, int]
 ) -> bool:
-    """Р32: охраняются только цены, которые попадут в тело из чтения (города вне `city_prices`)."""
+    """Р32: охраняются только цены, которые попадут в тело из чтения (города вне `city_prices`).
+
+    У строки без `cityPrices` городов нет, поэтому с её ценой обязан совпасть каждый город
+    чтения, в том числе записываемый: иначе запись молча выровняла бы разные цены (ADR 0064).
+    """
+    if listing.city_prices is None:
+        uniform = listing.uniform_price
+        return uniform is None or any(city.price != uniform for city in state.cities)
     read_prices = {city.id: city.price for city in state.cities}
     listed_ids = [p.city_id for p in listing.city_prices]
     listed_prices = {p.city_id: p.value for p in listing.city_prices}
@@ -277,15 +303,17 @@ def build_price_update(
     for city in state.cities:
         for point in city.points:
             read_stocks.setdefault(point.id, point.stock)
-    if not read_stocks or not listing.availabilities:
+    idle = _idle_stores(state, listing)
+    availabilities = [a for a in listing.availabilities if a.store_id not in idle]
+    if not read_stocks or not availabilities:
         raise WriteRefusedError(WriteRefusal.NO_STORES, sku)
-    if any(_unverified_store_state(a) for a in listing.availabilities):
+    if any(_unverified_store_state(a) for a in availabilities):
         raise WriteRefusedError(WriteRefusal.UNVERIFIED_STORE_STATE, sku)
-    if any(a.pre_order != 0 for a in listing.availabilities):
+    if any(a.pre_order != 0 for a in availabilities):
         raise WriteRefusedError(WriteRefusal.PREORDER, sku)
-    if _stores_changed(state, listing, read_stocks):
+    if _stores_changed(state, availabilities, read_stocks):
         raise WriteRefusedError(WriteRefusal.STORES_CHANGED, sku)
-    listed_stocks = {a.store_id: a for a in listing.availabilities}
+    listed_stocks = {a.store_id: a for a in availabilities}
     if not all(
         _stock_consistent(listed_stocks.get(store), stock) for store, stock in read_stocks.items()
     ):
@@ -351,13 +379,16 @@ async def set_price(
     raise PriceWriteOutcomeUnknownError(sku, failure)
 
 
-def _store_anomalies(state: ProductState, listing: ListedProduct) -> tuple[str, ...]:
+def _store_anomalies(
+    state: ProductState, listing: ListedProduct, idle: frozenset[str] = frozenset()
+) -> tuple[str, ...]:
     """Точки строки списка, не согласующиеся с чтением снимка записи (Р31, ADR 0037).
 
     Остаток чтения `None` (не указан) ждёт в списке `yes`, не указан; 0 - точки нет или
     `no`, 0; больше 0 (`N`) - `yes` с любым целым остатком или `no`, 0 (Н4, Н5: рост остатка
     и выключение при нуле не аномалия). Аномалия при `N >= 1`: `yes`, не указан (сброс
     остатка, Н14), `no` с остатком не 0, точки нет. Лишняя точка списка и предзаказ - аномалия.
+    `idle` - выключенные точки, которых нет в чтении (`_idle_stores`): пока `no`, не аномалия.
     """
     read_stocks: dict[str, int | None] = {}
     for city in state.cities:
@@ -385,8 +416,10 @@ def _store_anomalies(state: ProductState, listing: ListedProduct) -> tuple[str, 
         if bad:
             anomalies.add(store)
     for availability in listing.availabilities:
-        if availability.store_id not in read_stocks or availability.pre_order != 0:
-            anomalies.add(availability.store_id)
+        store = availability.store_id
+        still_off = store in idle and availability.available == "no"
+        if (store not in read_stocks and not still_off) or availability.pre_order != 0:
+            anomalies.add(store)
     return tuple(sorted(anomalies))
 
 
@@ -423,27 +456,31 @@ async def verify_price(
     `edit-price` - за 1,5-4 мин, поэтому читается список. Точки найденной строки сверяются
     с чтением снимка: расхождения идут в `store_anomalies`. По умолчанию точки сверяются,
     только если цены совпали; `settled=True` - точки сверяются при любых ценах (поздняя
-    проверка, ADR 0037).
+    проверка, ADR 0037). У строки без `cityPrices` с ожидаемой сверяется её общая цена:
+    Kaspi может и вернуть цены по городам после записи, и не вернуть (ADR 0064).
     """
     if not expected:
         raise ValueError("expected не должен быть пустым")
     listing = await find_product(
         transport, session, product.listing.merchant_uid, product.state.sku
     )
-    listed_prices = (
-        {} if listing is None else {price.city_id: price.value for price in listing.city_prices}
-    )
+    listed_prices: dict[str, int] = {}
+    if listing is not None and listing.city_prices is not None:
+        listed_prices = {price.city_id: price.value for price in listing.city_prices}
+    elif listing is not None and listing.uniform_price is not None:
+        listed_prices = dict.fromkeys(expected, listing.uniform_price)
     mismatches = {
         city_id: (price, listed_prices.get(city_id))
         for city_id, price in expected.items()
         if listed_prices.get(city_id) != price
     }
     applied = not mismatches
-    anomalies = (
-        _store_anomalies(product.state, listing)
-        if listing is not None and (applied or settled)
-        else ()
-    )
+    anomalies: tuple[str, ...] = ()
+    if listing is not None and (applied or settled):
+        # точки, выключенные до записи, и появившиеся выключенными (прайс-лист загрузили
+        # уже после отправки): ни те, ни другие запись не меняла
+        idle = _idle_stores(product.state, product.listing) | _idle_stores(product.state, listing)
+        anomalies = _store_anomalies(product.state, listing, idle)
     return PriceVerification(
         applied=applied, listing=listing, mismatches=mismatches, store_anomalies=anomalies
     )

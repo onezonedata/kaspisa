@@ -44,7 +44,8 @@ from kaspisa.worker.constants import (
 )
 from kaspisa.worker.context import SliceContext
 from kaspisa.worker.errors import ShopUnavailable
-from kaspisa.worker.observation import own_price
+from kaspisa.worker.observation import cities_differ as row_cities_differ
+from kaspisa.worker.observation import listed_own_price
 from kaspisa.worker.redis_limits import LimiterBusyError, LimiterUnavailableError
 from kaspisa.worker.snapshot_codec import (
     listing_fingerprint,
@@ -179,15 +180,19 @@ async def write_price(
             ctx, product, decision, current_price, new_price, "listing_missing", competitor_name
         )
         return WriteResult(WriteOutcome.SKIPPED, "listing_missing")
-    fresh_prices = {item.city_id: item.value for item in fresh.city_prices}
-    reference = own_price(fresh_prices, shop_city) if shop_city is not None else None
+    reference = listed_own_price(fresh, shop_city) if shop_city is not None else None
     if reference is None:
         return WriteResult(WriteOutcome.SKIPPED, "own_price_unknown")
     if reference != current_price:
         return WriteResult(WriteOutcome.SKIPPED, "price_changed")
-    aligned = len(set(fresh_prices.values())) > 1
+    aligned = row_cities_differ(fresh)
     snapshot = ProductSnapshot(state, fresh)
-    city_prices = {city_id: new_price for city_id in fresh_prices}
+    if fresh.city_prices is None:
+        # городов в строке нет: берутся города чтения; расхождение их цен со строкой
+        # остановит `build_price_update` отказом PRICE_MISMATCH (ADR 0064)
+        city_prices = {city.id: new_price for city in state.cities}
+    else:
+        city_prices = {item.city_id: new_price for item in fresh.city_prices}
 
     # Окно между проверкой границ и отправкой не длиннее ожидания ограничителя записи.
     waiting = await ctx.worker.limiter.pending_delay(f"mc:{merchant_uid}")

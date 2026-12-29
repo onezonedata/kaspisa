@@ -35,6 +35,7 @@ from kaspisa.kaspi.errors import (  # noqa: E402
     UnexpectedStatusError,
     WriteRefusal,
     WriteRefusedError,
+    error_label,
 )
 from kaspisa.kaspi.limiter import IntervalRateLimiter  # noqa: E402
 from kaspisa.kaspi.models import CodeRequired, KaspiCredentials, LoggedIn  # noqa: E402
@@ -67,6 +68,7 @@ __all__ = [
     "WriteRefusal",
     "WriteRefusedError",
     "ensure_operation_allowed",
+    "error_label",
     "next_connection_state",
     "reset_points",
 ]

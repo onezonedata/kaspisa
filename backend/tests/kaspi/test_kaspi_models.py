@@ -62,6 +62,7 @@ def test_product_list_page_parses_fixture() -> None:
         assert availability.stock_specified is False
         assert availability.pre_order == 0
         assert availability.available == "yes"
+    assert first.city_prices is not None
     assert first.city_prices[0].city_id == "710000000"
     assert first.city_prices[0].value == 931
 
@@ -182,6 +183,7 @@ def test_captured_samples_parse() -> None:
         for a in row.availabilities
     ]
     assert points == [("90100003_PP1", "yes", None, False, 0)]
+    assert row.city_prices is not None
     assert row.city_prices[0].value == 2998
     state = parse_model(ProductState, sample["editPrice"], "get_product")
     assert [(p.id, p.stock) for p in state.cities[0].points] == [

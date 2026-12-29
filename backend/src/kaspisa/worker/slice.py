@@ -8,7 +8,7 @@ import math
 from datetime import datetime, timedelta
 
 from kaspisa.db import BotMode, ClaimedShop, Product, SkipReason, TenantId
-from kaspisa.kaspi import KaspiError, RateLimitedError, ResponseFormatError
+from kaspisa.kaspi import KaspiError, RateLimitedError, ResponseFormatError, error_label
 from kaspisa.worker.access import ShopAccess
 from kaspisa.worker.catalog_refresh import refresh_catalog_if_due
 from kaspisa.worker.confirm import verify_open_writes
@@ -185,8 +185,8 @@ async def _check_products(
                 await scope.products.touch_checked(product.id, ctx.clock())
                 await scope.commit()
         except KaspiError as exc:
-            # Ошибка одного товара: класс без текста (в тексте могут быть данные Kaspi).
-            logger.warning("товар %s: ошибка Kaspi %s", product.id, type(exc).__name__)
+            # Ошибка одного товара: без текста и значений, у формата - пути полей (ADR 0064).
+            logger.warning("товар %s: ошибка Kaspi %s", product.id, error_label(exc))
             result = None
             reason = (
                 SkipReason.RESPONSE_FORMAT

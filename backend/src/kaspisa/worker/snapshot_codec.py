@@ -34,11 +34,15 @@ def listing_fingerprint(
 ) -> str:
     """SHA-256 от данных строки списка, влияющих на запись, и границ цены.
 
-    Название (`master_title`) в отпечаток не входит: на запись оно не влияет.
+    Название (`master_title`) в отпечаток не входит: на запись оно не влияет. Общая цена
+    (`price`) входит только у строки без `cityPrices`: у прочих строк отпечаток остаётся
+    прежним, и сохранённые отказы не сбрасываются (ADR 0064).
     """
     data = listing.model_dump(mode="json", by_alias=True)
     data.pop("masterTitle", None)
-    data["cityPrices"] = sorted(data["cityPrices"], key=lambda item: item["cityId"])
+    if data["cityPrices"] is not None:
+        data.pop("price", None)
+        data["cityPrices"] = sorted(data["cityPrices"], key=lambda item: item["cityId"])
     data["availabilities"] = sorted(data["availabilities"], key=lambda item: item["storeId"])
     payload = {"listing": data, "min_price": min_price, "max_price": max_price}
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)

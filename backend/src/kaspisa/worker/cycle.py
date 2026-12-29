@@ -23,9 +23,10 @@ from kaspisa.worker.context import SliceContext
 from kaspisa.worker.observation import (
     Observation,
     cheapest_competitor,
+    cities_differ,
+    listed_own_price,
     more_offers_unseen,
     observe,
-    own_price,
     parse_unreachable,
     to_pricing_offers,
 )
@@ -192,13 +193,11 @@ async def check_product(ctx: SliceContext, product: Product) -> WriteResult | No
                 await scope.commit()
         await finish(skip=SkipReason.LISTING_MISSING)
         return None
-    city_prices = {item.city_id: item.value for item in listing.city_prices}
-    price = own_price(city_prices, city_id)
-    if price is None:  # цены городов строки разные, города сверки среди них нет
+    price = listed_own_price(listing, city_id)
+    if price is None:  # цены городов разные без города сверки или в строке нет цены вовсе
         logger.info("товар %s: своя цена по строке неизвестна (own_price_unknown)", product.id)
         await finish(skip=SkipReason.OWN_PRICE_UNKNOWN)
         return None
-    cities_differ = len(set(city_prices.values())) > 1
     fingerprint = listing_fingerprint(listing, product.min_price, product.max_price)
     if product.refusal_reason == WriteRefusal.STOCK_COUNTED.value:
         # клиент больше не отказывает по остатку (ADR 0037): старый отказ снимается сразу
@@ -281,7 +280,12 @@ async def check_product(ctx: SliceContext, product: Product) -> WriteResult | No
     # решение «менять» - после записи, с её итогом; метки сохраняются до записи цены
     await finish(observation=(price, seen), unreachable=decision.unreachable)
     result = await write_price(
-        ctx, product, decision, price, cities_differ=cities_differ, competitor_name=competitor_name
+        ctx,
+        product,
+        decision,
+        price,
+        cities_differ=cities_differ(listing),
+        competitor_name=competitor_name,
     )
     if result.reason == "lease_lost":  # магазин ведёт другой обработчик: его итог не трогаем
         return result

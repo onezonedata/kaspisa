@@ -68,8 +68,26 @@ class ListedProduct(_Model):
     master_title: str | None = Field(default=None, alias="masterTitle")
     available: bool
     archived_at: str | None = Field(default=None, alias="archivedAt")
-    city_prices: list[ListedCityPrice] = Field(alias="cityPrices")
+    # `None` - цен по городам в строке нет (товар загружен прайс-листом, ADR 0064)
+    city_prices: list[ListedCityPrice] | None = Field(default=None, alias="cityPrices")
+    price: int | None = None
     availabilities: list[ListedAvailability]
+
+    @field_validator("price", mode="before")
+    @classmethod
+    def _usable_price(cls, value: Any) -> Any:
+        """Целая цена больше 0 (в том числе `1240.0`); всё остальное - `None`, а не ошибка.
+
+        У строк с `cityPrices` поле равно 0 и не нужно: из-за него нельзя терять строку.
+        """
+        if type(value) is float and value.is_integer():
+            value = int(value)
+        return value if type(value) is int and value > 0 else None
+
+    @property
+    def uniform_price(self) -> int | None:
+        """Одна цена на все города: есть только у строки без `cityPrices` (ADR 0064)."""
+        return self.price if self.city_prices is None else None
 
 
 class ProductListPage(_Model):

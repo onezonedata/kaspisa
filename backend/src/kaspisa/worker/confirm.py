@@ -17,6 +17,7 @@ from kaspisa.kaspi import (
     PRICE_VERIFY_FIRST_CHECK_SECONDS,
     PRICE_WRITE_HOLD_SECONDS,
     KaspiError,
+    error_label,
     reset_points,
 )
 from kaspisa.kaspi.models import PriceVerification, ProductSnapshot
@@ -309,7 +310,7 @@ async def _verify_stock(ctx: SliceContext, write: PriceWrite) -> None:
         logger.warning(
             "товар %s: проверка остатков не удалась (%s)%s",
             write.product_id,
-            type(exc).__name__,
+            error_label(exc),
             "" if retry else ", проверка остатков не выполнена",
         )
         next_at = now + timedelta(seconds=PRICE_VERIFY_FIRST_CHECK_SECONDS) if retry else None
@@ -403,7 +404,7 @@ async def _verify_one(ctx: SliceContext, write: PriceWrite) -> None:
         )
     except KaspiError as exc:  # проверка не удалась: это не «применено»
         logger.warning(
-            "товар %s: проверка записи не удалась (%s)", write.product_id, type(exc).__name__
+            "товар %s: проверка записи не удалась (%s)", write.product_id, error_label(exc)
         )
     # строки товара нет и запись не применена: возможно, товар снят с продажи (ADR 0050, Н15)
     gone = verdict is not None and not verdict.applied and verdict.listing is None

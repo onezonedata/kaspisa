@@ -1,0 +1,50 @@
+{
+ "_comment": "Товар в продаже после загрузки прайс-листа файлом, 2026-12-29 (ADR 0064). Составлено вручную по наблюдению, не полный снятый ответ: форма и признаки полей как у Kaspi, артикулы, названия и магазин вымышлены. В строке списка cityPrices = null, цена - в price; выключенных точек PP2, PP4, PP5 в чтении нет.",
+ "listRow": {
+  "sku": "900000006_900000028",
+  "masterSku": "900000006",
+  "merchantUid": "90100003",
+  "title": "Тестовый товар из прайса",
+  "masterTitle": "Тестовый товар из прайса, карточка",
+  "available": true,
+  "archivedAt": null,
+  "offerSource": "REINDEX",
+  "reindexReason": null,
+  "offerError": null,
+  "price": 1240,
+  "minPrice": 1240,
+  "maxPrice": 1240,
+  "cityPrices": null,
+  "availabilities": [
+   {"available": "no", "preOrder": 0, "stockCount": null, "stockSpecified": false, "storeId": "90100003_PP5"},
+   {"available": "no", "preOrder": 0, "stockCount": null, "stockSpecified": false, "storeId": "90100003_PP4"},
+   {"available": "yes", "preOrder": 0, "stockCount": null, "stockSpecified": false, "storeId": "90100003_PP1"},
+   {"available": "no", "preOrder": 0, "stockCount": null, "stockSpecified": false, "storeId": "90100003_PP2"},
+   {"available": "yes", "preOrder": 0, "stockCount": null, "stockSpecified": false, "storeId": "90100003_PP3"}
+  ],
+  "updatedAt": "2026-12-29T08:03:00.313454333Z"
+ },
+ "editPrice": {
+  "available": true,
+  "sku": "900000006_900000028",
+  "masterSku": "900000006",
+  "minPrice": 1240,
+  "maxPrice": 1240,
+  "title": "Тестовый товар из прайса",
+  "masterTitle": "Тестовый товар из прайса, карточка",
+  "brand": "Бренд 1",
+  "cities": [
+   {
+    "id": "710000000",
+    "name": "Астана",
+    "price": 1240,
+    "points": [
+     {"id": "90100003_PP3", "address": " улица Тестовая,  1", "displayName": "PP3", "stock": null},
+     {"id": "90100003_PP1", "address": null, "displayName": "PP1", "stock": null}
+    ]
+   }
+  ],
+  "image": "https://resources.cdn-kaspi.kz/img/m/p/p90/p90/900000001.jpeg?format=gallery-small",
+  "unitCode": "pieces"
+ }
+}

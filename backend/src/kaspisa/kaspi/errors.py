@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 from enum import StrEnum
 
 
@@ -39,6 +40,35 @@ class ResponseFormatError(KaspiError):
         super().__init__(f"{operation}: изменился формат ответа ({detail})")
         self.operation = operation
         self.fields = fields
+
+    @property
+    def body_recognized(self) -> bool:
+        """Тело - JSON нужного вида, не подошли только вложенные поля (`data[0].sku`).
+
+        `False` - не JSON (`<body>`), не объект (`<root>`) или не подошло поле верхнего
+        уровня (`data`): это может быть страница входа или сообщение об ошибке, и
+        доказательством рабочей сессии такой ответ не служит.
+        """
+        return bool(self.fields) and all("." in f or "[" in f for f in self.fields)
+
+
+_LABEL_FIELDS = 5  # больше путей в строку журнала не пишется
+
+
+def error_label(exc: BaseException) -> str:
+    """Подпись ошибки для журнала: класс, а у `ResponseFormatError` ещё операция и поля.
+
+    Значений ответа в путях нет. Номера строк опущены: иначе одна страница каталога дала бы
+    десятки одинаковых путей. Тексты прочих исключений не пишутся: они могут быть чужими.
+    """
+    name = type(exc).__name__
+    if not isinstance(exc, ResponseFormatError):
+        return name
+    fields = list(dict.fromkeys(re.sub(r"\[\d+\]", "[]", field) for field in exc.fields))
+    listed = ", ".join(fields[:_LABEL_FIELDS])
+    if len(fields) > _LABEL_FIELDS:
+        listed += f" и ещё {len(fields) - _LABEL_FIELDS}"
+    return f"{name} ({exc.operation}: {listed or 'поля не названы'})"
 
 
 class RateLimitedError(KaspiError):

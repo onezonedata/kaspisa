@@ -71,7 +71,8 @@ async def test_slice_logs_contain_no_secrets(
     client.login_results = [LoginRejectedError("TIMEOUT_EXCEEDED", 30)]
     p.clock.advance(700)
     await run_one_slice(p.ctx, p.database, p.clock())
-    client.errors["find_product"] = ResponseFormatError(BODY, (BODY,))
+    # операция и пути полей в журнал пишутся (ADR 0064): значений ответа в них не бывает
+    client.errors["find_product"] = ResponseFormatError("find_product", ("data[0].sku",))
     await execute(
         rig,
         "UPDATE shop SET connection_state='connected', connection_error=NULL, "

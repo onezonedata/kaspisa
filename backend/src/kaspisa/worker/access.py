@@ -27,6 +27,7 @@ from kaspisa.kaspi import (
     KaspiSession,
     LoginRejectedError,
     RateLimitedError,
+    ResponseFormatError,
     SessionBlobError,
     SessionExpiredError,
     SessionStateError,
@@ -242,6 +243,13 @@ class ShopAccess:
             if write:
                 raise
             await throttle(self._ctx, f"mc:{shop.merchant_uid}", exc)
+        except ResponseFormatError as exc:
+            # Kaspi принял сессию и отдал данные, просто незнакомые: вход рабочий (ADR 0064)
+            if exc.body_recognized:
+                await self._after_success(version)
+            else:
+                await self._persist(version)
+            raise
         except KaspiError:
             await self._persist(version)
             raise

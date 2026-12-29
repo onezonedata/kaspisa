@@ -6,8 +6,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TypeGuard
 
+from kaspisa.kaspi.models import ListedProduct, OffersPage
 from kaspisa.kaspi.models import Offer as KaspiOffer
-from kaspisa.kaspi.models import OffersPage
 from kaspisa.kaspi.public import OFFERS_PAGE_SIZE
 from kaspisa.pricing import Offer, Unreachable
 
@@ -16,7 +16,9 @@ __all__ = [
     "Observation",
     "card_longer",
     "cheapest_competitor",
+    "cities_differ",
     "first_place_of",
+    "listed_own_price",
     "more_offers_unseen",
     "observe",
     "own_price",
@@ -135,6 +137,18 @@ def to_pricing_offers(offers: Sequence[KaspiOffer]) -> list[Offer]:
     """Предложения Kaspi в виде входа движка цен: все продавцы, своя строка и продавцы
     с предзаказом в том числе (ADR 0016)."""
     return [Offer(merchant_id=o.merchant_id, price=o.price) for o in offers]
+
+
+def listed_own_price(listing: ListedProduct, shop_city_id: str) -> int | None:
+    """Своя цена по строке списка: общая цена строки без `cityPrices` (ADR 0064) или `own_price`."""
+    if listing.city_prices is None:
+        return listing.uniform_price
+    return own_price({item.city_id: item.value for item in listing.city_prices}, shop_city_id)
+
+
+def cities_differ(listing: ListedProduct) -> bool:
+    """В городах строки разные цены; у строки без `cityPrices` цена одна."""
+    return len({item.value for item in listing.city_prices or ()}) > 1
 
 
 def own_price(city_prices: Mapping[str, int], shop_city_id: str) -> int | None:

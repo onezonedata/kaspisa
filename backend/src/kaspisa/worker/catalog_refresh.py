@@ -1,8 +1,8 @@
 """Суточная загрузка каталога обработчиком (ADR 0010, Н7).
 
 Шаг слайса после проверки цен. Тот же код слияния и та же блокировка, что у кнопки API.
-Сбой пишется в лог (только класс исключения) и ставит паузу `catalog_retry_at`; серию
-ошибок, останавливающую бота, он не трогает.
+Сбой пишется в лог (класс исключения, у ошибки формата ещё пути полей) и ставит паузу
+`catalog_retry_at`; серию ошибок, останавливающую бота, он не трогает.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 from redis.exceptions import RedisError
 
 from kaspisa.db import CATALOG_REFRESH_SECONDS, LOGIN_HALT_REASON, Shop
-from kaspisa.kaspi import RateLimitedError
+from kaspisa.kaspi import RateLimitedError, error_label
 from kaspisa.worker import catalog
 from kaspisa.worker.constants import (
     CATALOG_CALL_TIMEOUT_SECONDS,
@@ -114,7 +114,7 @@ async def _load(slice_ctx: SliceContext) -> None:
         error = exc
     except Exception as exc:  # без текста: он может содержать данные Kaspi
         error = exc
-    logger.warning("загрузка каталога магазина %s: %s", shop.id, type(error).__name__)
+    logger.warning("загрузка каталога магазина %s: %s", shop.id, error_label(error))
     await _pause(slice_ctx, pause)
     try:
         await slice_ctx.access.persist_session()
